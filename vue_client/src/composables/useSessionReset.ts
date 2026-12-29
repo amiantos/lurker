@@ -9,6 +9,7 @@ import { useReactionsStore } from '../stores/reactions.js';
 import { useBookmarksStore } from '../stores/bookmarks.js';
 import { useHighlightRulesStore } from '../stores/highlightRules.js';
 import { resetAliases } from '../stores/aliases.js';
+import { stopAliasWait } from '../lib/commands/aliasWait.js';
 import { useInputHistoryStore } from '../stores/inputHistory.js';
 import { useNavHistoryStore } from '../stores/navHistory.js';
 import { useRecentBuffersStore } from '../stores/recentBuffers.js';
@@ -49,6 +50,8 @@ export function resetSession(): void {
   useBookmarksStore().$reset();
   useHighlightRulesStore().$reset();
   resetAliases();
+  // An alias waiting on a timer (#1731) would speak as whoever signs in next.
+  stopAliasWait();
   useInputHistoryStore().$reset();
   useNavHistoryStore().$reset();
   useRecentBuffersStore().$reset();

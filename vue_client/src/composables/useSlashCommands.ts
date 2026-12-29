@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-import type { ComputedRef, Ref } from 'vue';
+import type { Ref } from 'vue';
 import {
   tagSupport,
   useNetworksStore,
@@ -99,6 +99,7 @@ import {
   type AliasContext,
 } from '../../../shared/aliases.js';
 import { aliasListLines, parseAliasArgs } from '../lib/commands/alias.js';
+import { holdAlias, stopAliasWait, waitSeconds } from '../lib/commands/aliasWait.js';
 import { ensureChannelPrefix, isChannelTarget } from '../../../shared/channels.js';
 import { statusmsgChannel } from '../utils/memberPrefix.js';
 import { batchModeLines, DEFAULT_MAX_MODES } from '../../../shared/channelModes.js';
@@ -123,7 +124,6 @@ export type TakenReply = { key: string; reply: PendingReply };
 
 /** What the slash commands need of the composer they are typed in. */
 export interface SlashCommandHost {
-  isServer: ComputedRef<boolean | undefined>;
   themeImportInputEl: Ref<HTMLInputElement | null>;
   nickColors: NickColorsAPI;
   toastSendFailure(error: string, body: string): void;
@@ -157,7 +157,6 @@ export function useSlashCommands(host: SlashCommandHost) {
   const channelListModal = useChannelListModal();
   const channelModal = useChannelModal();
   const {
-    isServer,
     themeImportInputEl,
     nickColors,
     toastSendFailure,
@@ -527,6 +526,79 @@ export function useSlashCommands(host: SlashCommandHost) {
   // The alias line being run: a failed send hands back what was typed
   // (`/greet bob`), not the command it expanded to.
   let typedAliasLine: string | null = null;
+
+  // True while commands run off a `/wait` timer (#1731), not off the composer.
+  let afterWait = false;
+
+  // The buffer the command is for, not the one on screen: a command after a
+  // `/wait` runs wherever the reader has gone since.
+  function onServer(target: string): boolean {
+    return target.startsWith(':server:');
+  }
+
+  // The reply pending in the composer belongs to what is typed there, not to a
+  // command that comes off a timer.
+  function replyTaken(): TakenReply | null {
+    return afterWait ? null : takeReply();
+  }
+
+  // Runs an alias's commands from `from`. A `/wait` hands the rest to a timer.
+  // Returns the index of the command whose send failed, which ends the run, or -1.
+  function runAliasLines(
+    name: string,
+    lines: string[],
+    from: number,
+    networkId: number | null,
+    target: string,
+  ): number {
+    for (let i = from; i < lines.length; i++) {
+      const [cmd, arg, ...more] = lines[i]!.slice(1).split(/\s+/);
+      const waits = resolveVerb(cmd ?? '') === 'wait' && arg?.toLowerCase() !== 'stop';
+      if (!waits) {
+        if (!handleCommand(lines[i]!, networkId, target, true)) return i;
+        continue;
+      }
+      const seconds = more.length ? null : waitSeconds(arg);
+      const left = lines.length - i - 1;
+      if (seconds === null) {
+        // Not run on without the pause: the pause is what keeps it from flooding.
+        localInfo(
+          networkId,
+          target,
+          `/${name} stopped at "${lines[i]}": /wait takes a number of seconds.` +
+            (left ? ` ${notRun(left)}.` : ''),
+        );
+        return -1;
+      }
+      if (!left) return -1;
+      holdAlias({ name, networkId, target, left }, seconds, () => {
+        // Their ACKs are nobody's to take: submit() has long returned. A failed
+        // send has toasted already.
+        const before = pendingCommandAcks.length;
+        afterWait = true;
+        try {
+          const failed = runAliasLines(name, lines, i + 1, networkId, target);
+          if (failed !== -1) {
+            localInfo(networkId, target, `/${name} stopped: ${notRun(lines.length - failed)}.`);
+          }
+        } finally {
+          afterWait = false;
+          pendingCommandAcks.splice(before);
+        }
+      });
+      return -1;
+    }
+    return -1;
+  }
+
+  // Said in the buffer the stopped run was for.
+  function reportStopped(run: ReturnType<typeof stopAliasWait>): void {
+    if (run) localInfo(run.networkId, run.target, `/${run.name} stopped: ${notRun(run.left)}.`);
+  }
+
+  function notRun(count: number): string {
+    return `${count} ${count === 1 ? 'command' : 'commands'} not run`;
+  }
 
   // A function, not a bare read: TypeScript narrows the `let` to `[]` at the reset
   // in submit() and does not widen it across the await.
@@ -1830,7 +1902,7 @@ export function useSlashCommands(host: SlashCommandHost) {
   function cmdMe(line: string, networkId: number, target: string, argLine: string): boolean {
     // A /me can carry the reply (#993). An empty one leaves it pending: the
     // server refuses it without sending anything.
-    const taken = argLine.trim() ? takeReply() : null;
+    const taken = argLine.trim() ? replyTaken() : null;
     const sent = ackedSend(
       {
         type: 'action',
@@ -2360,7 +2432,7 @@ export function useSlashCommands(host: SlashCommandHost) {
   }
 
   function cmdJitsi(line: string, networkId: number, target: string): boolean {
-    if (isServer.value) {
+    if (onServer(target)) {
       localInfo(networkId, target, 'usage: /jitsi — run inside a channel or DM');
       return true;
     }
@@ -2500,7 +2572,7 @@ export function useSlashCommands(host: SlashCommandHost) {
   }
 
   function cmdSlap(line: string, networkId: number, target: string, rest: string[]): boolean {
-    if (isServer.value) {
+    if (onServer(target)) {
       localInfo(networkId, target, 'usage: /slap <nick> — run inside a channel or DM');
       return true;
     }
@@ -2519,7 +2591,7 @@ export function useSlashCommands(host: SlashCommandHost) {
 
   function cmdSay(line: string, networkId: number, target: string, argLine: string): boolean {
     // What an alias (#276) uses to speak in its buffer. A leading slash stays text.
-    if (isServer.value) {
+    if (onServer(target)) {
       localInfo(networkId, target, 'usage: /say <text> — run inside a channel or DM');
       return true;
     }
@@ -2540,12 +2612,12 @@ export function useSlashCommands(host: SlashCommandHost) {
   ): boolean {
     // /format reads markdown and `$` tokens, /plain reads neither, whatever
     // input.auto_format says (#1610).
-    if (isServer.value) {
+    if (onServer(target)) {
       localInfo(networkId, target, `usage: /${verb} <text> — run inside a channel or DM`);
       return true;
     }
     if (!argLine.trim()) return true;
-    const taken = takeReply();
+    const taken = replyTaken();
     const sent = ackedSend(
       {
         type: 'send',
@@ -2563,7 +2635,7 @@ export function useSlashCommands(host: SlashCommandHost) {
 
   function cmdShrug(line: string, networkId: number, target: string, argLine: string): boolean {
     // A plain message, not an ACTION, as in Slack, Discord and mIRC scripts.
-    if (isServer.value) {
+    if (onServer(target)) {
       localInfo(networkId, target, 'usage: /shrug [text] — run inside a channel or DM');
       return true;
     }
@@ -2573,6 +2645,30 @@ export function useSlashCommands(host: SlashCommandHost) {
       target,
       line,
     });
+  }
+
+  // `/wait <seconds>` is read by runAliasLines; what reaches here is `/wait stop`
+  // or a `/wait` typed on its own, which has nothing to pause.
+  function cmdWait(networkId: number | null, target: string, rest: string[]): boolean {
+    if (rest[0]?.toLowerCase() === 'stop' && rest.length === 1) {
+      const run = stopAliasWait();
+      if (!run) {
+        localInfo(networkId, target, 'no alias is waiting.');
+        return true;
+      }
+      // Here, and in the buffer it was for if that is another.
+      reportStopped(run);
+      if (run.networkId !== networkId || run.target !== target) {
+        reportStopped({ ...run, networkId, target });
+      }
+      return true;
+    }
+    localInfo(
+      networkId,
+      target,
+      'usage: /wait <seconds> between the commands of an alias, e.g. /alias hi /say hello; /wait 2; /say anyone around?   ·   /wait stop drops the rest of one that is waiting',
+    );
+    return true;
   }
 
   // `expanded`: the line came out of an alias (#276) and runs as it stands. An
@@ -2610,11 +2706,12 @@ export function useSlashCommands(host: SlashCommandHost) {
       // too, as this loop never yields: the run ends and the typed line stays
       // in the composer.
       const before = pendingCommandAcks.length;
+      // One run waits at a time (#1731): a new one takes the place of the last.
+      // Not from inside a resumed run, whose own timer is already spent.
+      if (!afterWait) reportStopped(stopAliasWait());
       typedAliasLine = line;
       try {
-        for (const command of lines) {
-          if (!handleCommand(command, networkId, target, true)) return false;
-        }
+        if (runAliasLines(name, lines, 0, networkId, target) !== -1) return false;
       } finally {
         typedAliasLine = null;
       }
@@ -2643,6 +2740,9 @@ export function useSlashCommands(host: SlashCommandHost) {
         return runUnignore(argLine, networkId, target);
       case 'alias':
         return runAlias(argLine, networkId, target);
+      case 'wait':
+      case 'sleep':
+        return cmdWait(networkId, target, rest);
       case 'unalias':
         return runAlias(
           argLine ? `-${argLine.replace(/^-/, '')}` : '',
