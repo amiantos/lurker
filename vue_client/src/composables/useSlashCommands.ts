@@ -65,6 +65,8 @@ import {
   useBuffersStore,
   type Buffer,
   type BufferMessage,
+  holdFocus,
+  idFor,
 } from '../stores/buffers.js';
 import { orderByTime } from '../lib/messageOrder.js';
 import { useReactionsStore } from '../stores/reactions.js';
@@ -99,7 +101,12 @@ import {
   type AliasContext,
 } from '../../../shared/aliases.js';
 import { aliasListLines, parseAliasArgs } from '../lib/commands/alias.js';
-import { holdAlias, stopAliasWait, waitSeconds } from '../lib/commands/aliasWait.js';
+import {
+  holdAlias,
+  stopAliasWait,
+  waitSeconds,
+  type WaitingAlias,
+} from '../lib/commands/aliasWait.js';
 import { ensureChannelPrefix, isChannelTarget } from '../../../shared/channels.js';
 import { statusmsgChannel } from '../utils/memberPrefix.js';
 import { batchModeLines, DEFAULT_MAX_MODES } from '../../../shared/channelModes.js';
@@ -529,6 +536,8 @@ export function useSlashCommands(host: SlashCommandHost) {
 
   // True while commands run off a `/wait` timer (#1731), not off the composer.
   let afterWait = false;
+  // And the reader has left the buffer they were in when the wait began.
+  let stayingPut = false;
 
   // The buffer the command is for, not the one on screen: a command after a
   // `/wait` runs wherever the reader has gone since.
@@ -553,7 +562,8 @@ export function useSlashCommands(host: SlashCommandHost) {
   ): number {
     for (let i = from; i < lines.length; i++) {
       const [cmd, arg, ...more] = lines[i]!.slice(1).split(/\s+/);
-      const waits = resolveVerb(cmd ?? '') === 'wait' && arg?.toLowerCase() !== 'stop';
+      const verb = resolveVerb(cmd ?? '');
+      const waits = (verb === 'wait' || verb === 'sleep') && arg?.toLowerCase() !== 'stop';
       if (!waits) {
         if (!handleCommand(lines[i]!, networkId, target, true)) return i;
         continue;
@@ -571,18 +581,44 @@ export function useSlashCommands(host: SlashCommandHost) {
         return -1;
       }
       if (!left) return -1;
-      holdAlias({ name, networkId, target, left }, seconds, () => {
+      // History is written when this returns, before a later `/setkey` runs to
+      // keep its key out (cmdFish): kept out now.
+      if (!afterWait) {
+        const setkey = lines
+          .slice(i + 1)
+          .find((l) => resolveVerb(l.slice(1).split(/\s+/)[0]!) === 'setkey');
+        if (setkey) host.setHistoryKeeps(withoutFishKey(setkey));
+      }
+      const view = networks.activeKey;
+      const held = {
+        name,
+        networkId,
+        target,
+        left,
+        bufferId: networkId == null ? undefined : idFor(networkId, target),
+      };
+      holdAlias(held, seconds, () => {
+        const home = homeOf(held);
         // Their ACKs are nobody's to take: submit() has long returned. A failed
         // send has toasted already.
         const before = pendingCommandAcks.length;
         afterWait = true;
+        // The reader has gone elsewhere: the commands still run, and none of
+        // them moves the view (`/msg`, `/join`, `/go`).
+        stayingPut = networks.activeKey !== view;
         try {
-          const failed = runAliasLines(name, lines, i + 1, networkId, target);
+          const rest = () => runAliasLines(name, lines, i + 1, home.networkId, home.target);
+          const failed = stayingPut ? holdFocus(rest) : rest();
           if (failed !== -1) {
-            localInfo(networkId, target, `/${name} stopped: ${notRun(lines.length - failed)}.`);
+            localInfo(
+              home.networkId,
+              home.target,
+              `/${name} stopped: ${notRun(lines.length - failed)}.`,
+            );
           }
         } finally {
           afterWait = false;
+          stayingPut = false;
           pendingCommandAcks.splice(before);
         }
       });
@@ -591,9 +627,21 @@ export function useSlashCommands(host: SlashCommandHost) {
     return -1;
   }
 
+  // Where a waiting run's commands go: its buffer by id, under whatever name it
+  // has now (a DM follows a nick change). A buffer since closed keeps the name
+  // it had, which is what `/part; /wait 1; /join $channel` relies on.
+  function homeOf(run: WaitingAlias): { networkId: number | null; target: string } {
+    const buf = run.bufferId == null ? null : buffers.byId(run.bufferId);
+    return buf
+      ? { networkId: buf.networkId, target: buf.target }
+      : { networkId: run.networkId, target: run.target };
+  }
+
   // Said in the buffer the stopped run was for.
-  function reportStopped(run: ReturnType<typeof stopAliasWait>): void {
-    if (run) localInfo(run.networkId, run.target, `/${run.name} stopped: ${notRun(run.left)}.`);
+  function reportStopped(run: WaitingAlias | null): void {
+    if (!run) return;
+    const home = homeOf(run);
+    localInfo(home.networkId, home.target, `/${run.name} stopped: ${notRun(run.left)}.`);
   }
 
   function notRun(count: number): string {
@@ -874,6 +922,8 @@ export function useSlashCommands(host: SlashCommandHost) {
 
   // /dcc (#270). User-wide, so networkId is null from the system buffer.
   async function runDcc(argLine: string, networkId: number | null, target: string): Promise<void> {
+    // Read before the first await, which outlives the held focus.
+    const stay = stayingPut;
     const cmd = parseDccCommand(argLine);
     if (cmd.kind === 'error') {
       localInfo(networkId, target, `/dcc: ${cmd.message}`);
@@ -956,7 +1006,7 @@ export function useSlashCommands(host: SlashCommandHost) {
         try {
           await dcc.openChat(networkId, cmd.nick, cmd.passive, cmd.secure);
           // The `=nick` buffer comes with the server's first notice.
-          buffers.openDm(networkId, `=${cmd.nick}`);
+          if (!stay) buffers.openDm(networkId, `=${cmd.nick}`);
         } catch (e: any) {
           localInfo(networkId, target, `/dcc chat: ${e?.message || 'failed'}`);
         }
@@ -1876,7 +1926,10 @@ export function useSlashCommands(host: SlashCommandHost) {
     // FiSH (#1607). The server holds the keys and answers in this buffer.
     const here = networkId ? buffers.findByTarget(networkId, target) : null;
     // History never keeps the key, even for an alias or a key about to be refused.
-    if (verb === 'setkey') host.setHistoryKeeps(withoutFishKey(`/setkey ${argLine}`));
+    // After a `/wait` there is no history entry left to guard: runAliasLines did.
+    if (verb === 'setkey' && !afterWait) {
+      host.setHistoryKeeps(withoutFishKey(`/setkey ${argLine}`));
+    }
     const parsed = parseFishCommand(
       verb,
       argLine,
@@ -2658,8 +2711,9 @@ export function useSlashCommands(host: SlashCommandHost) {
       }
       // Here, and in the buffer it was for if that is another.
       reportStopped(run);
-      if (run.networkId !== networkId || run.target !== target) {
-        reportStopped({ ...run, networkId, target });
+      const home = homeOf(run);
+      if (home.networkId !== networkId || home.target !== target) {
+        localInfo(networkId, target, `/${run.name} stopped: ${notRun(run.left)}.`);
       }
       return true;
     }

@@ -383,10 +383,13 @@ describe('an alias that waits', () => {
   it('waits more than once, by either name, for part of a second', async () => {
     seed([{ name: 'slow', body: '/quote A; /sleep 0.5; /quote B; /WAIT 1; /quote C' }]);
     await run('/slow');
-    await vi.advanceTimersByTimeAsync(500);
+    await vi.advanceTimersByTimeAsync(499);
+    expect(raws()).toEqual(['A']);
+    await vi.advanceTimersByTimeAsync(1);
     expect(raws()).toEqual(['A', 'B']);
     await vi.advanceTimersByTimeAsync(1000);
     expect(raws()).toEqual(['A', 'B', 'C']);
+    expect(printed()).toEqual([]);
   });
 
   it('waits inside an alias that another alias runs', async () => {
@@ -455,6 +458,76 @@ describe('an alias that waits', () => {
     networks.activeKey = '7:::server:';
     await vi.advanceTimersByTimeAsync(2000);
     expect(said()).toEqual(['#chan: hello', '#chan: anyone around?']);
+  });
+
+  const dm = (id: number, target: string) => {
+    useBuffersStore().buffers[String(id)] = {
+      key: String(id),
+      id,
+      networkId: 7,
+      target,
+      members: [],
+      messages: [],
+    } as never;
+  };
+
+  it('follows its buffer through a rename', async () => {
+    vi.mocked(socketSendWithAck).mockImplementation(() => Promise.resolve({ ok: true }));
+    seed([{ name: 'hi', body: '/say hello; /wait 30; /say you there?' }]);
+    dm(5, 'bob');
+    useNetworksStore().activeKey = '5';
+    await run('/hi');
+    useBuffersStore().buffers['5']!.target = 'bob_afk';
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(said()).toEqual(['bob: hello', 'bob_afk: you there?']);
+  });
+
+  it('does not move the view once the reader has gone elsewhere', async () => {
+    vi.mocked(socketSendWithAck).mockImplementation(() => Promise.resolve({ ok: true }));
+    seed([{ name: 'ping', body: '/quote A; /wait 20; /msg bob ping; /go 1; /join #new' }]);
+    dm(5, 'bob');
+    dm(6, 'carol');
+    const networks = useNetworksStore();
+    await run('/ping');
+    networks.activeKey = '6';
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(said()).toEqual(['bob: ping']);
+    expect(networks.activeKey).toBe('6');
+    // Nor when the join is confirmed: it was not registered as this tab's to focus.
+    useBuffersStore().confirmPendingJoin(7, '#new');
+    expect(networks.activeKey).toBe('6');
+  });
+
+  it('moves the view as ever when the reader has stayed', async () => {
+    vi.mocked(socketSendWithAck).mockImplementation(() => Promise.resolve({ ok: true }));
+    seed([{ name: 'ping', body: '/quote A; /wait 20; /msg bob ping' }]);
+    dm(5, 'bob');
+    const networks = useNetworksStore();
+    await run('/ping');
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(networks.activeKey).toBe('5');
+  });
+
+  const history = () =>
+    vi
+      .mocked(socketSend)
+      .mock.calls.map(([payload]) => payload as Record<string, unknown>)
+      .filter((p) => p.type === 'input-history-add')
+      .map((p) => p.text);
+
+  it('keeps a FiSH key set after the wait out of history', async () => {
+    vi.mocked(socketSendWithAck).mockImplementation(() => Promise.resolve({ ok: true }));
+    seed([{ name: 'sk', body: '/quote A; /wait 1; /setkey $1' }]);
+    const el = await run('/sk hunter2');
+    expect(history()).toEqual(['/setkey ']);
+    await vi.advanceTimersByTimeAsync(1000);
+    // And the late /setkey leaves nothing behind for the next line's entry.
+    el.value = 'hello';
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    await flush();
+    el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await flush();
+    expect(history()).toEqual(['/setkey ', 'hello']);
   });
 
   it('goes on after the composer that ran it is gone', async () => {

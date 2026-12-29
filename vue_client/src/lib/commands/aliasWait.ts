@@ -8,7 +8,10 @@
 export interface WaitingAlias {
   name: string;
   networkId: number | null;
+  /** The buffer's name when the run began. It can be renamed during the wait. */
   target: string;
+  /** Its id, which a rename keeps. None for the system buffer. */
+  bufferId?: number;
   /** Commands still to run. */
   left: number;
 }
