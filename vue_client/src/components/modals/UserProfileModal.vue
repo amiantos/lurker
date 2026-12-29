@@ -24,11 +24,11 @@
     </template>
 
     <div class="body">
-      <section v-if="hasDetails" class="section">
+      <section v-if="hasDetails" ref="details" class="section">
         <!-- Served through the media proxy, never the origin (#607). -->
         <img v-if="meta?.avatarUrl" class="avatar" :src="meta.avatarUrl" alt="" />
         <!-- Each row's data-row names its entry in `rows`, for the copy (#1736). -->
-        <dl ref="details">
+        <dl>
           <template v-if="meta?.displayName">
             <dt data-row="display">Display name</dt>
             <dd data-row="display"><RenderSegments :segments="displayNameSegments" /></dd>
@@ -189,7 +189,7 @@ import { useNow } from '../../composables/useNow.js';
 import { sameName } from '../../utils/foldName.js';
 import { splitChannelToken } from '../../utils/memberPrefix.js';
 import { formattingSegments } from '../../utils/nickColor.js';
-import { trimBlankEdges } from '../../lib/copyLog.js';
+import { touches, trimBlankEdges } from '../../lib/copyLog.js';
 import { profileLines, profileRowsInSelection, type ProfileRow } from '../../lib/copyProfile.js';
 import RenderSegments from '../messages/RenderSegments.vue';
 import { isPeerAway, isPeerOffline, isPeerOnline } from '../../utils/peerPresence.js';
@@ -299,11 +299,14 @@ const hostmask = computed(() => {
 
 const actualHost = computed(() => {
   if (!whois.value) return '';
-  return [whois.value.actual_hostname, whois.value.actual_ip].filter(Boolean).join(' ');
+  const { actual_username: user, actual_hostname: host, actual_ip: ip } = whois.value;
+  return [user && host ? `${user}@${host}` : host, ip].filter(Boolean).join(' ');
 });
 
 interface Chip {
   label: string;
+  // What a copy writes for it (#1736): the reply's own words where it has any.
+  line: string;
   // A WHOIS fact, so part of the copied whois.
   whois?: boolean;
   tone: 'good' | 'neutral' | 'warn';
@@ -313,16 +316,28 @@ const chips = computed<Chip[]>(() => {
   const out: Chip[] = [];
   const w = whois.value;
   if (w) {
-    if (w.secure) out.push({ label: 'TLS', whois: true, tone: 'good', icon: LockIcon });
-    if (w.bot) out.push({ label: 'Bot', whois: true, tone: 'neutral', icon: BotIcon });
-    if (w.operator)
-      out.push({ label: 'IRC operator', whois: true, tone: 'warn', icon: ShieldHalfIcon });
-    if (w.helpop) out.push({ label: 'Help', whois: true, tone: 'neutral', icon: InfoIcon });
-    if (w.registered_nick)
-      out.push({ label: 'Registered', whois: true, tone: 'good', icon: BadgeCheckIcon });
+    const said = (label: string, v: unknown) => {
+      const text = typeof v === 'string' ? plain(v).trim() : '';
+      return text ? `Also: ${text}` : `${label}: yes`;
+    };
+    const add = (label: string, v: unknown, tone: Chip['tone'], icon: LucideIcon) => {
+      if (v) out.push({ label, line: said(label, v), whois: true, tone, icon });
+    };
+    add('TLS', w.secure, 'good', LockIcon);
+    add('Bot', w.bot, 'neutral', BotIcon);
+    add('IRC operator', w.operator, 'warn', ShieldHalfIcon);
+    add('Help', w.helpop, 'neutral', InfoIcon);
+    add('Registered', w.registered_nick, 'good', BadgeCheckIcon);
   }
   // Local user state, not a whois fact: shows without a whois reply.
-  if (isRelay.value) out.push({ label: 'Relay bot', tone: 'neutral', icon: SatelliteDishIcon });
+  if (isRelay.value) {
+    out.push({
+      label: 'Relay bot',
+      line: 'Relay bot: yes',
+      tone: 'neutral',
+      icon: SatelliteDishIcon,
+    });
+  }
   return out;
 });
 
@@ -339,7 +354,12 @@ const alsoText = computed(() => {
     ...list(w.modes),
     ...list(w.certfps ?? w.certfp),
     ...list(w.special),
-    ...list(w.country),
+    // The code is its own parameter on the line, outside the text.
+    ...list(w.country).map((line) =>
+      w.country_code && !line.includes(String(w.country_code))
+        ? `${line} (${w.country_code})`
+        : line,
+    ),
     ...list(w.asn),
     ...list(w.other),
   ];
@@ -374,6 +394,17 @@ const channelsList = computed(() => {
     .map((token) => splitChannelToken(token, prefix));
 });
 
+function plain(line: string): string {
+  return formattingSegments(line)
+    .map((seg) => seg.text)
+    .join('');
+}
+
+// Rows, then chips. A chip can say what a row already did (an operator's line).
+function copyLines(picked: ProfileRow[], pickedChips: Chip[]): string[] {
+  return [...new Set([...profileLines(picked), ...pickedChips.map((c) => c.line)])];
+}
+
 // The rows as text, in the order drawn. A row here needs its <dt> and <dd> in
 // the template, and the other way round.
 const rows = computed<ProfileRow[]>(() => {
@@ -382,10 +413,6 @@ const rows = computed<ProfileRow[]>(() => {
     const kept = values.map((v) => String(v ?? '').trim()).filter(Boolean);
     if (kept.length) out.push({ id, label, values: kept, whois: fromWhois });
   };
-  const plain = (line: string) =>
-    formattingSegments(line)
-      .map((seg) => seg.text)
-      .join('');
   const m = meta.value;
   const w = whois.value;
   add('display', 'Display name', [plain(m?.displayName ?? '')], false);
@@ -411,9 +438,10 @@ const rows = computed<ProfileRow[]>(() => {
 // name and numerics of the raw lines (#1736). `/raw WHOIS nick` still shows those.
 const whoisText = computed(() => {
   if (!whois.value || isNotFound.value) return '';
-  const lines = profileLines(rows.value.filter((row) => row.whois));
-  const flags = chips.value.filter((c) => c.whois).map((c) => c.label);
-  if (flags.length) lines.push(`Flags: ${flags.join(', ')}`);
+  const lines = copyLines(
+    rows.value.filter((row) => row.whois),
+    chips.value.filter((c) => c.whois),
+  );
   if (!lines.length) return '';
   if (awayMessage.value) lines.unshift(`Away: ${awayMessage.value}`);
   return [`Nick: ${props.nick}`, ...lines].join('\n');
@@ -422,6 +450,23 @@ const whoisText = computed(() => {
 // A selection across rows copies as `Label: value` lines. On the document, as
 // MessageList's is: a copy is dispatched where the focus is.
 const details = ref<HTMLElement | null>(null);
+
+// The part of `range` inside `el`.
+function within(range: Range, el: Element): Range {
+  const part = document.createRange();
+  part.selectNodeContents(el);
+  if (!range.intersectsNode(el)) {
+    part.collapse(true);
+    return part;
+  }
+  if (range.compareBoundaryPoints(Range.START_TO_START, part) > 0) {
+    part.setStart(range.startContainer, range.startOffset);
+  }
+  if (range.compareBoundaryPoints(Range.END_TO_END, part) < 0) {
+    part.setEnd(range.endContainer, range.endOffset);
+  }
+  return part;
+}
 function onDocumentCopy(e: ClipboardEvent): void {
   const root = details.value;
   const selection = window.getSelection();
@@ -437,16 +482,26 @@ function onDocumentCopy(e: ClipboardEvent): void {
   const range = selection.getRangeAt(0).cloneRange();
   const tail = selection.getRangeAt(selection.rangeCount - 1);
   range.setEnd(tail.endContainer, tail.endOffset);
-  if (range.collapsed || !root.contains(range.commonAncestorContainer)) return;
+  // The rows and their chips. A selection may run past them over blank space
+  // (a drag's end, a triple-click's); one with words from elsewhere is not ours.
+  if (range.collapsed || range.toString().trim() !== within(range, root).toString().trim()) {
+    return;
+  }
   const picked = profileRowsInSelection(root, range);
+  if (!picked.ids.length) return;
+  const chipEls = Array.from(root.querySelectorAll('.chip'));
+  const pickedChips = chips.value.filter((_, i) => chipEls[i] && touches(range, chipEls[i]));
   let text: string;
-  if (picked.withinCell) {
+  if (picked.withinCell && !pickedChips.length) {
     // The browser's text, less the line breaks a triple-click adds.
     const own = selection.toString();
     text = trimBlankEdges(own);
     if (!text || text === own) return;
   } else {
-    text = profileLines(rows.value.filter((row) => picked.ids.includes(row.id))).join('\n');
+    text = copyLines(
+      rows.value.filter((row) => picked.ids.includes(row.id)),
+      pickedChips,
+    ).join('\n');
     if (!text) return;
   }
   e.clipboardData.setData('text/plain', text);
