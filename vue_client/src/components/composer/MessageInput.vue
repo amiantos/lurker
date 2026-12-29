@@ -424,7 +424,6 @@ const canCompose = computed(() => sendable.value || (isSystemBuffer.value && !is
 // Mirrors submit()'s `!raw.trim()` bail (#366).
 const hasComposerContent = computed(() => text.value.trim().length > 0);
 const commands = useSlashCommands({
-  isServer,
   themeImportInputEl,
   nickColors,
   toastSendFailure,

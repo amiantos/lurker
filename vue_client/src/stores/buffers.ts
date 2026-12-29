@@ -66,8 +66,24 @@ function joinKey(networkId: number | string, channel: string) {
 // `buffer-opened` and a stale entry would claim another device's open.
 const pendingOpens = new Map<string, ReturnType<typeof setTimeout>>();
 const PENDING_OPEN_TIMEOUT = 10000;
+// While set, nothing takes the focus, now or when a reply lands: activate,
+// the opens that wait for a buffer, and a join's confirmation. For commands
+// that run with nobody at the keyboard for them (an alias after its `/wait`,
+// #1731), which must not move the view from under what is being typed.
+let focusHeld = false;
+export function holdFocus<T>(run: () => T): T {
+  const was = focusHeld;
+  focusHeld = true;
+  try {
+    return run();
+  } finally {
+    focusHeld = was;
+  }
+}
+
 function awaitOpen(networkId: number | string, target: string): string {
   const key = joinKey(networkId, target);
+  if (focusHeld) return key;
   const existing = pendingOpens.get(key);
   if (existing) clearTimeout(existing);
   pendingOpens.set(
@@ -1388,6 +1404,8 @@ export const useBuffersStore = defineStore('buffers', {
     // Register intent to join without opening the buffer yet (#260). The
     // timeout covers a server that never replies.
     requestJoin(networkId: number | string, channel: string) {
+      // Held focus: the join is confirmed like one from another device.
+      if (focusHeld) return;
       const k = joinKey(networkId, channel);
       const existing = pendingJoins.get(k);
       if (existing) clearTimeout(existing);
@@ -1605,6 +1623,8 @@ export const useBuffersStore = defineStore('buffers', {
       // The buffer the name means (#327), in its own casing.
       const buf = this.findByTarget(networkId, target);
       if (!buf) return false;
+      // Held: the buffer is there, and the view stays where it is.
+      if (focusHeld) return true;
       const canonTarget = buf.target;
       const newKey = buf.key;
       const prevKey = networks.activeKey;

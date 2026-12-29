@@ -17,6 +17,7 @@ import { socketSend, socketSendWithAck } from '../../composables/useSocket.js';
 import { useToastsStore } from '../../stores/toasts.js';
 import { api } from '../../api.js';
 import { MAX_ALIAS_DEPTH, type Alias } from '../../../../shared/aliases.js';
+import { stopAliasWait } from '../../lib/commands/aliasWait.js';
 import MessageInput from './MessageInput.vue';
 
 vi.mock('../../composables/useSocket.js', () => ({
@@ -52,7 +53,9 @@ function seed(aliases: Alias[]) {
   useAliasesStore().aliases = aliases;
 }
 
-const flush = () => new Promise((r) => setTimeout(r, 0));
+// Under fake timers (the /wait tests) a real zero-delay timer would never fire.
+const flush = (): Promise<unknown> =>
+  vi.isFakeTimers() ? vi.advanceTimersByTimeAsync(0) : new Promise((r) => setTimeout(r, 0));
 
 function serve(held: Alias[]) {
   let list = held;
@@ -339,5 +342,238 @@ describe('/alias and /unalias', () => {
     const el = await run('/alias wi');
     expect(el.value).toBe('');
     expect(printed()).toEqual(['aliases (1):', '  /wii  /whois $1 $1']);
+  });
+});
+
+// `/wait <seconds>` between an alias's commands (#1731).
+describe('an alias that waits', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    vi.useFakeTimers();
+    vi.mocked(socketSend).mockClear();
+    vi.mocked(socketSend).mockImplementation(() => true);
+    vi.mocked(socketSendWithAck).mockReset();
+    vi.mocked(socketSendWithAck).mockReturnValue(null);
+  });
+  afterEach(() => {
+    for (const wrapper of mounted) wrapper.unmount();
+    mounted = [];
+    stopAliasWait();
+    vi.useRealTimers();
+  });
+
+  const said = () =>
+    vi
+      .mocked(socketSendWithAck)
+      .mock.calls.map(([payload]) => payload as Record<string, unknown>)
+      .filter((p) => p.type === 'send')
+      .map((p) => `${p.target}: ${p.text}`);
+
+  it('runs up to the wait, and the rest once the seconds are up', async () => {
+    seed([{ name: 'slow', body: '/quote A; /wait 2; /quote B; /quote C' }]);
+    await run('/slow');
+    expect(raws()).toEqual(['A']);
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(raws()).toEqual(['A']);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(raws()).toEqual(['A', 'B', 'C']);
+    expect(printed()).toEqual([]);
+  });
+
+  it('waits more than once, by either name, for part of a second', async () => {
+    seed([{ name: 'slow', body: '/quote A; /sleep 0.5; /quote B; /WAIT 1; /quote C' }]);
+    await run('/slow');
+    await vi.advanceTimersByTimeAsync(499);
+    expect(raws()).toEqual(['A']);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(raws()).toEqual(['A', 'B']);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(raws()).toEqual(['A', 'B', 'C']);
+    expect(printed()).toEqual([]);
+  });
+
+  it('waits inside an alias that another alias runs', async () => {
+    seed([
+      { name: 'outer', body: '/inner; /quote LAST' },
+      { name: 'inner', body: '/quote FIRST; /wait 1' },
+    ]);
+    await run('/outer');
+    expect(raws()).toEqual(['FIRST']);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(raws()).toEqual(['FIRST', 'LAST']);
+  });
+
+  it('drops the rest on /wait stop, and says how much', async () => {
+    seed([{ name: 'slow', body: '/quote A; /wait 5; /quote B; /quote C' }]);
+    await run('/slow');
+    await run('/wait stop');
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(raws()).toEqual(['A']);
+    expect(printed()).toEqual(['/slow stopped: 2 commands not run.']);
+    await run('/wait stop');
+    expect(printed().at(-1)).toBe('no alias is waiting.');
+  });
+
+  it('is stopped by the next alias run', async () => {
+    seed([
+      { name: 'slow', body: '/quote A; /wait 5; /quote B' },
+      { name: 'other', body: '/quote X' },
+    ]);
+    await run('/slow');
+    await run('/other');
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(raws()).toEqual(['A', 'X']);
+    expect(printed()).toEqual(['/slow stopped: 1 command not run.']);
+  });
+
+  it('stops at a wait that is not a number of seconds, sooner than run on', async () => {
+    seed([{ name: 'slow', body: '/quote A; /wait soon; /quote B' }]);
+    await run('/slow');
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(raws()).toEqual(['A']);
+    expect(printed()).toEqual([
+      '/slow stopped at "/wait soon": /wait takes a number of seconds. 1 command not run.',
+    ]);
+  });
+
+  it('has nothing to pause when typed on its own', async () => {
+    seed([]);
+    await run('/wait 2');
+    expect(printed()[0]).toMatch(/^usage: \/wait <seconds>/);
+    expect(stopAliasWait()).toBeNull();
+  });
+
+  it('speaks where it was run, wherever the reader has gone since', async () => {
+    vi.mocked(socketSendWithAck).mockImplementation(() => Promise.resolve({ ok: true }));
+    seed([{ name: 'hi', body: '/say hello; /wait 2; /say anyone around?' }]);
+    await run('/hi');
+    const networks = useNetworksStore();
+    useBuffersStore().buffers['7:::server:'] = {
+      key: '7:::server:',
+      networkId: 7,
+      target: ':server:',
+      members: [],
+      messages: [],
+    } as never;
+    networks.activeKey = '7:::server:';
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(said()).toEqual(['#chan: hello', '#chan: anyone around?']);
+  });
+
+  const dm = (id: number, target: string) => {
+    useBuffersStore().buffers[String(id)] = {
+      key: String(id),
+      id,
+      networkId: 7,
+      target,
+      members: [],
+      messages: [],
+    } as never;
+  };
+
+  it('follows its buffer through a rename', async () => {
+    vi.mocked(socketSendWithAck).mockImplementation(() => Promise.resolve({ ok: true }));
+    seed([{ name: 'hi', body: '/say hello; /wait 30; /say you there?' }]);
+    dm(5, 'bob');
+    useNetworksStore().activeKey = '5';
+    await run('/hi');
+    useBuffersStore().buffers['5']!.target = 'bob_afk';
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(said()).toEqual(['bob: hello', 'bob_afk: you there?']);
+  });
+
+  it('does not move the view once the reader has gone elsewhere', async () => {
+    vi.mocked(socketSendWithAck).mockImplementation(() => Promise.resolve({ ok: true }));
+    seed([{ name: 'ping', body: '/quote A; /wait 20; /msg bob ping; /go 1; /join #new' }]);
+    dm(5, 'bob');
+    dm(6, 'carol');
+    const networks = useNetworksStore();
+    await run('/ping');
+    networks.activeKey = '6';
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(said()).toEqual(['bob: ping']);
+    expect(networks.activeKey).toBe('6');
+    // Nor when the join is confirmed: it was not registered as this tab's to focus.
+    useBuffersStore().confirmPendingJoin(7, '#new');
+    expect(networks.activeKey).toBe('6');
+  });
+
+  it('goes on leaving the view alone through a second wait', async () => {
+    vi.mocked(socketSendWithAck).mockImplementation(() => Promise.resolve({ ok: true }));
+    seed([{ name: 'ping', body: '/quote A; /wait 1; /wait 1; /msg bob ping' }]);
+    dm(5, 'bob');
+    dm(6, 'carol');
+    const networks = useNetworksStore();
+    await run('/ping');
+    networks.activeKey = '6';
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(said()).toEqual(['bob: ping']);
+    expect(networks.activeKey).toBe('6');
+  });
+
+  it('fills $channel in again after the wait, for a buffer renamed during it', async () => {
+    seed([{ name: 'poke', body: '/quote A; /wait 10; /quote PRIVMSG $channel :hello' }]);
+    dm(5, 'bob');
+    useNetworksStore().activeKey = '5';
+    await run('/poke');
+    useBuffersStore().buffers['5']!.target = 'bob_afk';
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(raws()).toEqual(['A', 'PRIVMSG bob_afk :hello']);
+  });
+
+  it('moves the view as ever when the reader has stayed', async () => {
+    vi.mocked(socketSendWithAck).mockImplementation(() => Promise.resolve({ ok: true }));
+    seed([{ name: 'ping', body: '/quote A; /wait 20; /msg bob ping' }]);
+    dm(5, 'bob');
+    const networks = useNetworksStore();
+    await run('/ping');
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(networks.activeKey).toBe('5');
+  });
+
+  const history = () =>
+    vi
+      .mocked(socketSend)
+      .mock.calls.map(([payload]) => payload as Record<string, unknown>)
+      .filter((p) => p.type === 'input-history-add')
+      .map((p) => p.text);
+
+  it('keeps a FiSH key set after the wait out of history', async () => {
+    vi.mocked(socketSendWithAck).mockImplementation(() => Promise.resolve({ ok: true }));
+    seed([{ name: 'sk', body: '/quote A; /wait 1; /setkey $1' }]);
+    const el = await run('/sk hunter2');
+    expect(history()).toEqual(['/setkey ']);
+    await vi.advanceTimersByTimeAsync(1000);
+    // And the late /setkey leaves nothing behind for the next line's entry.
+    el.value = 'hello';
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    await flush();
+    el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await flush();
+    expect(history()).toEqual(['/setkey ', 'hello']);
+  });
+
+  it('keeps the key out of history when a bad wait stops the alias short of it', async () => {
+    seed([{ name: 'sk', body: '/wait $1; /setkey $2' }]);
+    await run('/sk soon hunter2');
+    expect(history()).toEqual(['/setkey ']);
+  });
+
+  it('goes on after the composer that ran it is gone', async () => {
+    seed([{ name: 'slow', body: '/quote A; /wait 2; /quote B' }]);
+    await run('/slow');
+    for (const wrapper of mounted) wrapper.unmount();
+    mounted = [];
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(raws()).toEqual(['A', 'B']);
+  });
+
+  it('says what was not run when a send fails after the wait', async () => {
+    seed([{ name: 'hi', body: '/quote A; /wait 2; /say hello; /quote B' }]);
+    await run('/hi');
+    await vi.advanceTimersByTimeAsync(2000);
+    // socketSendWithAck gave null: the socket is closed.
+    expect(raws()).toEqual(['A']);
+    expect(printed()).toEqual(['/hi stopped: 2 commands not run.']);
   });
 });

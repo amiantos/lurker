@@ -622,6 +622,14 @@ export const COMMANDS = [
     ],
     networkAgnostic: true,
   }),
+  cmd(['wait', 'sleep'], 'App', 'pause between the commands of an alias', {
+    usage: '/wait <seconds>|stop',
+    notes: [
+      'e.g. /alias hi /say hello; /wait 2; /say anyone around?',
+      '/wait stop drops the rest of an alias that is waiting; so does running another alias',
+    ],
+    networkAgnostic: true,
+  }),
   cmd(['unalias'], 'App', 'remove an alias', {
     args: [arg('name', 'alias')],
     networkAgnostic: true,

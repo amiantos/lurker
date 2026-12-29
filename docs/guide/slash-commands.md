@@ -118,6 +118,11 @@ type after it filled in.
   Inside its own definition the name still means the built-in:
   `/alias quit /quit gone fishing`.
 - Aliases can run other aliases.
+- `/wait 2` pauses for two seconds before the next command, and `/wait 0.5` for
+  half a second: `/alias hi /say hello; /wait 2; /say anyone around?`. The rest
+  runs in the buffer the alias was run in, from this browser tab, so closing or
+  reloading the tab ends it. `/wait stop` drops the rest of an alias that is
+  waiting, and so does running another alias.
 - `/say <text>` says the text in the current buffer, which is how an alias
   speaks. `/me` works too.
 
