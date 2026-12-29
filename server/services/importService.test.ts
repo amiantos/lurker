@@ -1961,7 +1961,7 @@ describe('importFromZipBuffer — avatar sets', () => {
     expect(JSON.parse(pointer.value)).toBe(String(sets[0].id));
   });
 
-  it('brings ctcp.msgbuffer `private` in as `auto`', async () => {
+  it('brings ctcp.msgbuffer `private` in as `auto`, the default', async () => {
     const { alice } = seedAlice();
     setUserSetting(alice.id, 'ctcp.msgbuffer', 'private');
     setUserSetting(alice.id, 'chat.notice_buffer', 'private');
@@ -1971,10 +1971,13 @@ describe('importFromZipBuffer — avatar sets', () => {
       .prepare(`SELECT key, value FROM user_settings WHERE user_id = ? AND value = ?`)
       .all(to.id, JSON.stringify('private')) as Array<{ key: string; value: string }>;
     expect(rows.map((r) => r.key)).toEqual(['chat.notice_buffer']);
+    // A default is not stored.
     const moved = db
       .prepare(`SELECT value FROM user_settings WHERE user_id = ? AND key = 'ctcp.msgbuffer'`)
-      .get(to.id) as { value: string };
-    expect(JSON.parse(moved.value)).toBe('auto');
+      .get(to.id);
+    expect(moved).toBeUndefined();
+    const { effectiveSetting } = await import('./settingsService.js');
+    expect(effectiveSetting(to.id, 'ctcp.msgbuffer')).toBe('auto');
   });
 
   it('keeps a current archive as it is', async () => {

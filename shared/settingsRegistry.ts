@@ -1660,13 +1660,14 @@ export const REGISTRY: readonly SettingOption[] = Object.freeze([
     category: 'ctcp',
     group: 'ctcp',
     type: 'enum',
-    choices: ['server', 'system', 'auto'],
-    default: 'server',
+    choices: ['auto', 'server', 'system'],
+    // As chat.notice_buffer.
+    default: 'auto',
     description:
-      'Where incoming CTCP requests and unsolicited replies appear: "server" is the ' +
-      'network\'s server buffer, "system" the system buffer, "auto" the sender\'s ' +
-      'buffer (or the channel it was sent to) if you have it open and the server ' +
-      'buffer if not. Replies to your own /ctcp return to the buffer you sent from.',
+      'Where incoming CTCP requests and unsolicited replies appear: "auto" is the ' +
+      "sender's buffer (or the channel it was sent to) if you have it open and the " +
+      'server buffer if not, "server" always the server buffer, "system" the system ' +
+      'buffer. Replies to your own /ctcp return to the buffer you sent from.',
   },
   {
     key: 'ctcp.version',

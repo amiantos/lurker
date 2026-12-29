@@ -32,7 +32,7 @@ beforeAll(async () => {
   const fresh = (await import('./index.js')).default;
   fresh.close();
 
-  // No schema_version is wound back: the rename runs on every boot.
+  // No schema_version is wound back: the drop runs on every boot.
   const raw = new Database(dbPath);
   const user = raw.prepare(`INSERT INTO users (id, username) VALUES (?, ?)`);
   const setting = raw.prepare(
@@ -53,12 +53,17 @@ afterAll(() => {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
 
-describe('ctcp.msgbuffer private → auto (#1707)', () => {
-  it('renames a saved `private` at boot, and nothing else', () => {
-    expect(stored(1, 'ctcp.msgbuffer')).toBe('auto');
+describe('ctcp.msgbuffer private → auto, the default (#1707)', () => {
+  it('drops a saved `private` at boot, and nothing else', () => {
+    expect(stored(1, 'ctcp.msgbuffer')).toBeUndefined();
     expect(stored(2, 'ctcp.msgbuffer')).toBe('system');
     expect(stored(3, 'ctcp.msgbuffer')).toBeUndefined();
     expect(stored(4, 'ctcp.msgbuffer')).toBe('auto');
+  });
+
+  it('reads as auto for a user who had it saved', async () => {
+    const { effectiveSetting } = await import('../services/settingsService.js');
+    expect(effectiveSetting(1, 'ctcp.msgbuffer')).toBe('auto');
   });
 
   // chat.notice_buffer has a `private` of its own, which stays.
@@ -68,13 +73,13 @@ describe('ctcp.msgbuffer private → auto (#1707)', () => {
     expect(stored(4, 'chat.notice_buffer')).toBe('server');
   });
 
-  it('counts what it moved, and moves nothing the second time', async () => {
-    const { renameCtcpPrivateBuffer } = await import('./migrateCtcpMsgbuffer.js');
+  it('counts what it dropped, and drops nothing the second time', async () => {
+    const { dropCtcpPrivateBuffer } = await import('./migrateCtcpMsgbuffer.js');
     db.prepare(`UPDATE user_settings SET value = ? WHERE key = 'ctcp.msgbuffer'`).run(
       JSON.stringify('private'),
     );
-    expect(renameCtcpPrivateBuffer(db)).toBe(3);
-    expect(renameCtcpPrivateBuffer(db)).toBe(0);
-    expect(stored(2, 'ctcp.msgbuffer')).toBe('auto');
+    expect(dropCtcpPrivateBuffer(db)).toBe(2);
+    expect(dropCtcpPrivateBuffer(db)).toBe(0);
+    expect(stored(2, 'ctcp.msgbuffer')).toBeUndefined();
   });
 });

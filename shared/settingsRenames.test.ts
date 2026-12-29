@@ -118,7 +118,8 @@ describe('a write from a client built before the rename', () => {
       'private',
     ]);
     const option = REGISTRY.find((o) => o.key === 'ctcp.msgbuffer')!;
-    expect(option.type === 'enum' && option.choices).toEqual(['server', 'system', 'auto']);
+    expect(option.type === 'enum' && option.choices).toEqual(['auto', 'server', 'system']);
+    expect(option.default).toBe('auto');
   });
 
   it('points an old avatar set id at the set it became', () => {

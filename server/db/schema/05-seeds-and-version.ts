@@ -6,7 +6,7 @@
 // The previous step must have run first.
 import './04-versions-18-on.js';
 import { migrateSmartFilterToEventMode } from '../migrateEventMode.js';
-import { renameCtcpPrivateBuffer } from '../migrateCtcpMsgbuffer.js';
+import { dropCtcpPrivateBuffer } from '../migrateCtcpMsgbuffer.js';
 import {
   SERVER_COUNTABLE_TYPES_SQL,
   UNREAD_RULE_COLUMNS,
@@ -75,9 +75,9 @@ try {
 }
 
 try {
-  renameCtcpPrivateBuffer(db);
+  dropCtcpPrivateBuffer(db);
 } catch (err) {
-  console.warn('[db] ctcp.msgbuffer private→auto rename failed (will retry next boot):', err);
+  console.warn('[db] ctcp.msgbuffer private→auto move failed (will retry next boot):', err);
 }
 
 // buffer_id-leading: without these a `DELETE FROM buffers` cascade full-scans
