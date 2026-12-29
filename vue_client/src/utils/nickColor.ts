@@ -257,17 +257,26 @@ type ChannelOrTextSegment = ChannelSegment | TextSegment;
 // (BufferList sort/render, the buffer-actions menu, etc.) which all
 // hard-code `#`. Runs on text that has already had URLs split out, so a
 // `#anchor` inside a link never reaches this pass.
-function splitTextByChannels(text: string): ChannelOrTextSegment[] {
+// `prev` is the text of the formatting run before this one, for a `<` or a word character that
+// a formatting code cuts off from the `#`.
+function splitTextByChannels(text: string, prev = ''): ChannelOrTextSegment[] {
   const out: ChannelOrTextSegment[] = [];
   if (!text) return out;
-  // ⚠ A `<` directly before the name means no link at all (`<#channel1>@<network1>` in a bot's
-  // help text): the body runs to the next space, so a click would JOIN a channel named
-  // `#channel1>@<network1>`. The second lookbehind keeps `<##name>` from linking at its second `#`.
-  const re = /(?<![A-Za-z0-9_<])(?<!<#+)#[^\s,:]+/g;
+  const re = /(?<![A-Za-z0-9_])#[^\s,:]+/g;
   let lastIdx = 0;
   let m: RegExpExecArray | null;
   while ((m = re.exec(text)) !== null) {
     const start = m.index;
+    const lead = start > 0 ? text[start - 1] : prev.slice(-1);
+    if (start === 0 && /[A-Za-z0-9_]/.test(lead)) {
+      re.lastIndex = start + 1;
+      continue;
+    }
+    // ⚠ A `<` directly before the name means no link at all (`<#channel1>@<network1>` in a bot's
+    // help text): the body runs to the next space, so a click would JOIN a channel named
+    // `#channel1>@<network1>`. The whole token is stepped over, so a later `#` inside it
+    // (`<##name>`, `<#a-#b>`) is not read as a channel of its own.
+    if (lead === '<') continue;
     const matched = trimTrailingPunctuation(m[0]);
     // A token that trims down to the bare prefix (e.g. "#." mid-sentence) is
     // not a channel — it needs the prefix plus at least one body character.
@@ -547,9 +556,10 @@ function splitPlainText(
   selfLower: string | null | undefined,
   colorFn: ((nick: string) => string | null) | null | undefined,
   emojiFn: ((name: string) => string | null) | null | undefined,
+  before = '',
 ): RenderSegment[] {
   const out: RenderSegment[] = [];
-  for (const seg of splitTextByChannels(text)) {
+  for (const seg of splitTextByChannels(text, before)) {
     if (seg.kind === 'channel') {
       out.push({ text: seg.text, channel: seg.text });
       continue;
@@ -580,13 +590,17 @@ function splitRunIntoSegments(
 ): RenderSegment[] {
   if (!text) return [];
   const out: RenderSegment[] = [];
+  let atRunStart = true;
   for (const seg of splitTextByUrls(text, before, after)) {
+    // Only the piece that opens the run has the previous run's text directly before it.
+    const lead = atRunStart ? before : '';
+    atRunStart = false;
     if (seg.kind === 'url') {
       out.push({ url: seg.href, text: seg.text });
       continue;
     }
     if (!seg.text) continue;
-    out.push(...splitPlainText(seg.text, nickSet, selfLower, colorFn, emojiFn));
+    out.push(...splitPlainText(seg.text, nickSet, selfLower, colorFn, emojiFn, lead));
   }
   return out;
 }

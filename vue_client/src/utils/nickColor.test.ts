@@ -252,6 +252,22 @@ describe('splitTextByTokens — channel detection', () => {
     expect(parse('<##python>')).toEqual([{ text: '<##python>' }]);
   });
 
+  it('does not link a later # inside a token written after a "<"', () => {
+    expect(parse('<#foo-#bar>@<network>')).toEqual([{ text: '<#foo-#bar>@<network>' }]);
+  });
+
+  it('sees a "<" that a formatting code cuts off from the #', () => {
+    expect(parse('<\x02#foo>@<network>')).toEqual([
+      { text: '<' },
+      { text: '#foo>@<network>', bold: true },
+    ]);
+  });
+
+  it('sees a word character that a formatting code cuts off from the #', () => {
+    expect(parse('C\x02# daily')).toEqual([{ text: 'C' }, { text: '# daily', bold: true }]);
+    expect(parse('C\x02#foo')).toEqual([{ text: 'C' }, { text: '#foo', bold: true }]);
+  });
+
   it('still links a channel that only has a "<" elsewhere in the line', () => {
     expect(parse('<bob> join #foo')).toEqual([
       { text: '<bob> join ' },
