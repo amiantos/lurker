@@ -541,32 +541,76 @@ describe('inbound CTCP request — msgbuffer routing (ctcp.msgbuffer)', () => {
     expect(ctcpLines()[0].target).toBe(':server:1');
   });
 
-  it('private: a direct CTCP routes to a DM with the sender', () => {
-    settingsService.update(1, { 'ctcp.msgbuffer': 'private' });
+  // Where one VERSION request from `nick` to `target` is shown.
+  const shownIn = (nick: string, target: string): string => {
     const { conn, ctcpLines } = harness();
     conn.client.emit('ctcp request', {
-      nick: 'bob',
+      nick,
       ident: 'b',
       hostname: 'h',
-      target: 'alice',
+      target,
       type: 'VERSION',
       message: 'VERSION',
     });
-    expect(ctcpLines()[0].target).toBe('bob');
+    return ctcpLines()[0].target;
+  };
+
+  it('auto: a direct CTCP routes to the sender’s open DM', () => {
+    settingsService.update(1, { 'ctcp.msgbuffer': 'auto' });
+    buffers.ensureExists(1, 1, 'OpenPeer');
+    // The row's fold, not the wire's casing, finds the buffer.
+    expect(shownIn('openpeer', 'alice')).toBe('openpeer');
   });
 
-  it('private: a channel-targeted CTCP routes to that channel', () => {
-    settingsService.update(1, { 'ctcp.msgbuffer': 'private' });
-    const { conn, ctcpLines } = harness();
-    conn.client.emit('ctcp request', {
-      nick: 'bob',
-      ident: 'b',
-      hostname: 'h',
-      target: '#chan',
-      type: 'VERSION',
-      message: 'VERSION',
-    });
-    expect(ctcpLines()[0].target).toBe('#chan');
+  it('auto: a direct CTCP from a nick with no DM routes to the server buffer', () => {
+    settingsService.update(1, { 'ctcp.msgbuffer': 'auto' });
+    expect(buffers.getState(1, 1, 'nobuffer')).toBeUndefined();
+    expect(shownIn('nobuffer', 'alice')).toBe(':server:1');
+    // The line is not stored, so it opens nothing.
+    expect(buffers.getState(1, 1, 'nobuffer')).toBeUndefined();
+  });
+
+  // wsHub drops an unstored line aimed at a closed buffer (#1707).
+  it('auto: a direct CTCP from a nick whose DM is closed routes to the server buffer', () => {
+    settingsService.update(1, { 'ctcp.msgbuffer': 'auto' });
+    buffers.ensureExists(1, 1, 'closedpeer');
+    expect(buffers.close(1, 1, 'closedpeer')).toBe(true);
+    expect(shownIn('closedpeer', 'alice')).toBe(':server:1');
+    expect(buffers.getState(1, 1, 'closedpeer')).toBe('closed');
+  });
+
+  it('auto: a channel-targeted CTCP routes to that channel while it is open', () => {
+    settingsService.update(1, { 'ctcp.msgbuffer': 'auto' });
+    buffers.ensureExists(1, 1, '#chan');
+    buffers.ensureExists(1, 1, '&local');
+    expect(shownIn('bob', '#chan')).toBe('#chan');
+    expect(shownIn('carol', '&local')).toBe('&local');
+    expect(buffers.close(1, 1, '#chan')).toBe(true);
+    expect(shownIn('dave', '#chan')).toBe(':server:1');
+  });
+
+  it('auto: an unsolicited reply follows the same rule', () => {
+    settingsService.update(1, { 'ctcp.msgbuffer': 'auto' });
+    buffers.ensureExists(1, 1, 'replier');
+    const reply = (nick: string): string => {
+      const { conn, ctcpLines } = harness();
+      conn.client.emit('ctcp response', {
+        nick,
+        ident: 'b',
+        hostname: 'h',
+        target: 'alice',
+        type: 'VERSION',
+        message: 'VERSION x',
+      });
+      return ctcpLines()[0].target;
+    };
+    expect(reply('replier')).toBe('replier');
+    expect(reply('stranger2')).toBe(':server:1');
+  });
+
+  it('stores the old name for auto as auto', () => {
+    const res = settingsService.update(1, { 'ctcp.msgbuffer': 'private' });
+    expect(res.ok && res.values['ctcp.msgbuffer']).toBe('auto');
   });
 
   it('system: routes to the durable system buffer, not an ephemeral ctcp line', () => {

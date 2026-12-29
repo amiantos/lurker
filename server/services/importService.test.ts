@@ -1961,6 +1961,22 @@ describe('importFromZipBuffer — avatar sets', () => {
     expect(JSON.parse(pointer.value)).toBe(String(sets[0].id));
   });
 
+  it('brings ctcp.msgbuffer `private` in as `auto`', async () => {
+    const { alice } = seedAlice();
+    setUserSetting(alice.id, 'ctcp.msgbuffer', 'private');
+    setUserSetting(alice.id, 'chat.notice_buffer', 'private');
+    const to = createUser(`ctcp_into_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
+    await importFromZipBuffer(to.id, await exportToBuffer(alice.id, { includeMessages: false }));
+    const rows = db
+      .prepare(`SELECT key, value FROM user_settings WHERE user_id = ? AND value = ?`)
+      .all(to.id, JSON.stringify('private')) as Array<{ key: string; value: string }>;
+    expect(rows.map((r) => r.key)).toEqual(['chat.notice_buffer']);
+    const moved = db
+      .prepare(`SELECT value FROM user_settings WHERE user_id = ? AND key = 'ctcp.msgbuffer'`)
+      .get(to.id) as { value: string };
+    expect(JSON.parse(moved.value)).toBe('auto');
+  });
+
   it('keeps a current archive as it is', async () => {
     const { alice } = seedAlice();
     setUserSetting(alice.id, 'look.message.layout', 'modern');

@@ -3,7 +3,7 @@
 
 import type { Client as IrcClient } from 'irc-framework';
 import type { Network } from '../../db/networks.js';
-import { isClosed as isBufferClosed } from '../../db/buffers.js';
+import { getState as getBufferState, isClosed as isBufferClosed } from '../../db/buffers.js';
 import { evaluateIgnores } from '../../../shared/ignoreMatch.js';
 import ignoreRulesService from '../rules/ignoreRulesService.js';
 import { changedSettings, effectiveSetting, effectiveSettings } from '../settingsService.js';
@@ -245,22 +245,24 @@ export class CtcpController {
   }
 
   // Routes unsolicited incoming CTCP per ctcp.msgbuffer (WeeChat's irc.msgbuffer.ctcp): server
-  // (default), system (the persisted app-wide buffer) or private (the sender's DM, or the channel).
+  // (default), system (the persisted app-wide buffer) or auto (the sender's DM, or the channel
+  // it was sent to). Auto takes only a buffer that is open, as chat.notice_buffer's auto does:
+  // the line is not stored, so it cannot open a buffer, and wsHub drops one aimed at a closed
+  // buffer.
   routeCtcpStatus(event: Record<string, unknown>, text: string): void {
     const mode = effectiveSetting(this.conn.network.user_id, 'ctcp.msgbuffer');
     if (mode === 'system') {
       this.conn.logNet(text);
       return;
     }
-    if (mode === 'private') {
+    if (mode === 'auto') {
       const evTarget = (event.target as string) || '';
-      if (isChannelTarget(evTarget)) {
-        this.surfaceCtcp(evTarget, text);
+      const home = isChannelTarget(evTarget) ? evTarget : (event.nick as string) || '';
+      const { user_id: userId, id: networkId } = this.conn.network;
+      if (home && getBufferState(userId, networkId, home) === 'open') {
+        this.surfaceCtcp(home, text);
         return;
       }
-      const nick = (event.nick as string) || '';
-      this.surfaceCtcp(nick || this.conn.serverTarget(), text);
-      return;
     }
     this.surfaceCtcp(this.conn.serverTarget(), text);
   }
