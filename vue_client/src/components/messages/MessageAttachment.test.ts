@@ -450,6 +450,24 @@ describe('MessageAttachment — text-only cards (#1706)', () => {
     expect(wrapper.find('.card-title').attributes('href')).toBe(YOUTUBE.url);
   });
 
+  it('does not start a video again when the setting is turned off', async () => {
+    const values = useSettingsStore().values;
+    values['chat.link_previews.text_only'] = false;
+    const wrapper = mount(MessageAttachment, { props: { preview: YOUTUBE } });
+    await wrapper.find('.card-play').trigger('click');
+    expect(wrapper.find('iframe').exists()).toBe(true);
+
+    values['chat.link_previews.text_only'] = true;
+    await nextTick();
+    expect(wrapper.find('iframe').exists()).toBe(false);
+
+    // Back to the play control: the iframe's URL autoplays, so it may only follow a click.
+    values['chat.link_previews.text_only'] = false;
+    await nextTick();
+    expect(wrapper.find('iframe').exists()).toBe(false);
+    expect(wrapper.find('.card-play').exists()).toBe(true);
+  });
+
   it('leaves an inline image alone: that is the inline media setting', () => {
     const wrapper = mount(MessageAttachment, {
       props: {

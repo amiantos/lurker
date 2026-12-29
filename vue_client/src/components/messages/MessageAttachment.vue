@@ -216,7 +216,16 @@ const isVideo = computed(() => props.preview.kind === 'video-embed' && !!props.p
 const textOnly = computed(() => settings.effective('chat.link_previews.text_only') === true);
 const hasPlayer = computed(() => isVideo.value && !textOnly.value);
 // `sync`: the list has to measure its anchor row before any card re-renders at its new height.
-watch(textOnly, () => previewLayoutChanging(), { flush: 'sync' });
+watch(
+  textOnly,
+  () => {
+    previewLayoutChanging();
+    // The player is gone with the picture. Left set, turning the setting off would rebuild the
+    // iframe and start the video with no click.
+    playing.value = false;
+  },
+  { flush: 'sync' },
+);
 
 /**
  * Never empty: a card is ok on a title or an image, so the title can be absent.
