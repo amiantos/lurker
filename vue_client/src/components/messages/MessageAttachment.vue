@@ -549,14 +549,17 @@ function onMediaTitleClick(e: MouseEvent): void {
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
-/* Text-only cards (`chat.link_previews.text_only`) are two lines tall at most. */
+/* Text-only cards (`chat.link_previews.text_only`): the title in full, since it is what the card
+   is for, and one line of description. The server's MAX_TITLE bounds the title's height. */
 .card-text-only {
   padding: var(--space-4) var(--space-6);
 }
 .card-text-only .card-text {
   gap: 0;
 }
-.card-text-only .card-title,
+.card-text-only .card-title {
+  display: block;
+}
 .card-text-only .card-desc {
   -webkit-line-clamp: 1;
   line-clamp: 1;
