@@ -1322,9 +1322,17 @@ function onListFocusOut(e: FocusEvent) {
 }
 
 // A tap opens the message menu (#392). A mouse click does not, hover bar on or
-// off: a mouse has the right click (#1724).
+// off: a mouse has the right click (#1724). Only a mouse: a pen, and a click
+// with no press before it (assistive tech), have no other way to the menu.
 function onMessageRowClick(e: MouseEvent, m: ChatMessage | undefined | null): void {
-  if (canHover.value && lastPointerType !== 'touch') return;
+  if (canHover.value && lastPointerType === 'mouse') {
+    // The menu spares a mouse press on its trigger, for the click to toggle it
+    // closed. A menu a tap opened on this row is closed by that click here.
+    if (contextMenu.state.open && contextMenu.state.triggerEl === e.currentTarget) {
+      contextMenu.close();
+    }
+    return;
+  }
   if (!eligibleForActions(m)) return;
   // A click on a link follows the link. Nick clicks never reach here: NickRef
   // stops propagation.

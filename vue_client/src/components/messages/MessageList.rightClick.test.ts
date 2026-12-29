@@ -173,6 +173,30 @@ describe('MessageList: right-click', () => {
     }
   });
 
+  it('opens on a pen tap', async () => {
+    body(1).dispatchEvent(
+      new PointerEvent('pointerdown', { bubbles: true, pointerType: 'pen', clientX: 10 }),
+    );
+    body(1).dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 10, clientY: 10 }));
+    await settle();
+    expect(menu.state.open).toBe(true);
+  });
+
+  // Assistive tech: nothing was pressed.
+  it('opens on a click with no press before it', async () => {
+    body(1).dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 10, clientY: 10 }));
+    await settle();
+    expect(menu.state.open).toBe(true);
+  });
+
+  // On a touchscreen laptop: the press is spared as the trigger's own.
+  it('closes a menu a tap opened when the mouse clicks the same line', async () => {
+    await click(body(1), 'touch');
+    expect(menu.state.open).toBe(true);
+    await click(body(1), 'mouse');
+    expect(menu.state.open).toBe(false);
+  });
+
   // A tap's menu is not closed by a press on its own line.
   it('moves a menu a tap opened', async () => {
     await click(body(1), 'touch');
