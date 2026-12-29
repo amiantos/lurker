@@ -187,6 +187,14 @@ describe('MessageList: right-click', () => {
     body(1).dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 10, clientY: 10 }));
     await settle();
     expect(menu.state.open).toBe(true);
+    menu.close();
+    await settle();
+    // Also after the mouse was used: its press is not this click's.
+    await click(body(2), 'mouse');
+    expect(menu.state.open).toBe(false);
+    body(1).dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 10, clientY: 10 }));
+    await settle();
+    expect(menu.state.open).toBe(true);
   });
 
   // On a touchscreen laptop: the press is spared as the trigger's own.
