@@ -72,7 +72,8 @@ import { migrateSmartFilterToEventMode } from '../db/migrateEventMode.js';
 import ignoreRulesService from './rules/ignoreRulesService.js';
 import type { IgnorePatternKind } from '../db/ignoredMasks.js';
 
-// Messages per transaction between event-loop yields.
+// Messages per transaction between event-loop yields. A batch also ends at
+// ImportLimits.messageBatchChars, whichever comes first.
 const MESSAGE_BATCH = 1000;
 
 // Memory bounds on an archive. DEFLATE reaches ~1000:1 on repetitive JSON, so
@@ -86,6 +87,12 @@ export interface ImportLimits {
   /** All thumbnails together: they are held until phase C. */
   thumbnailsTotalBytes: number;
   ndjsonLineBytes: number;
+  /**
+   * Text held in one batch of messages.ndjson lines, in UTF-16 units (what the
+   * heap holds; never more than the bytes read). The line that passes it is the
+   * batch's last, so a batch can run over by one line.
+   */
+  messageBatchChars: number;
   entries: number;
 }
 
@@ -95,6 +102,7 @@ export const DEFAULT_IMPORT_LIMITS: ImportLimits = {
   thumbnailBytes: 2 * 1024 * 1024,
   thumbnailsTotalBytes: 256 * 1024 * 1024,
   ndjsonLineBytes: 1024 * 1024,
+  messageBatchChars: 8 * 1024 * 1024,
   entries: 100_000,
 };
 
@@ -690,14 +698,36 @@ function convertLegacyBuffers(
   if (converted > 0) counts.buffers = (counts.buffers ?? 0) + converted;
 }
 
+// Groups lines into batches of at most `maxLines`, ended early once a batch
+// holds `maxChars` of text: 1,000 lines at the line bound would be a gigabyte.
+export async function* batchLines(
+  lines: AsyncIterable<string>,
+  maxLines: number,
+  maxChars: number,
+): AsyncGenerator<string[]> {
+  let batch: string[] = [];
+  let chars = 0;
+  for await (const line of lines) {
+    batch.push(line);
+    chars += line.length;
+    if (batch.length >= maxLines || chars >= maxChars) {
+      yield batch;
+      batch = [];
+      chars = 0;
+    }
+  }
+  if (batch.length) yield batch;
+}
+
 // Yields between batches so a large restore does not stall the event loop.
 async function streamMessagesInBatches(
   zip: ZipFile,
   entry: Entry,
   targetUserId: number,
   idMaps: Record<string, Map<unknown, unknown>>,
-  maxLineBytes: number,
+  limits: Pick<ImportLimits, 'ndjsonLineBytes' | 'messageBatchChars'>,
 ): Promise<number> {
+  const maxLineBytes = limits.ndjsonLineBytes;
   const def = EXPORT_TABLES.messages as ExportTableDefFull;
   // buffer_id is not an archive column (ids are install-local) but must never
   // be NULL: a row without one is invisible to every id-keyed read. Resolved
@@ -734,15 +764,24 @@ async function streamMessagesInBatches(
     }
   });
 
-  const bounded = boundLineLength(await openEntryStream(zip, entry), maxLineBytes);
-  let batch: string[] = [];
-  for await (const line of ndjsonLines(bounded.stream)) {
-    batch.push(line);
-    if (batch.length >= MESSAGE_BATCH) {
+  const input = await openEntryStream(zip, entry);
+  const bounded = boundLineLength(input, maxLineBytes);
+  try {
+    const batches = batchLines(
+      ndjsonLines(bounded.stream),
+      MESSAGE_BATCH,
+      limits.messageBatchChars,
+    );
+    for await (const batch of batches) {
       flush(batch);
-      batch = [];
       await yieldToEventLoop();
     }
+  } finally {
+    // A throw out of the loop destroys only the transform. yauzl holds the
+    // archive's file open while an entry stream lives, past zip.close(). Nothing
+    // to do after a full read: both streams have ended.
+    (input as NodeJS.ReadableStream & { destroy?: () => void }).destroy?.();
+    bounded.stream.destroy();
   }
   if (bounded.overflowed()) {
     throw new ImportError(
@@ -750,7 +789,6 @@ async function streamMessagesInBatches(
       `messages.ndjson has a line longer than ${maxLineBytes} bytes`,
     );
   }
-  if (batch.length) flush(batch);
   return inserted;
 }
 
@@ -981,13 +1019,7 @@ export async function importFromZipFile(
       idMaps.messages = new Map();
       const messagesEntry = entries.get('messages.ndjson');
       counts.messages = messagesEntry
-        ? await streamMessagesInBatches(
-            zip,
-            messagesEntry,
-            targetUserId,
-            idMaps,
-            limits.ndjsonLineBytes,
-          )
+        ? await streamMessagesInBatches(zip, messagesEntry, targetUserId, idMaps, limits)
         : 0;
 
       // Phase C: the tables that hang off messages, then thumbnails.

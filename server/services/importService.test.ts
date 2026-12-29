@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { randomBytes } from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -56,6 +57,8 @@ let addInputHistory: typeof import('../db/inputHistory.js').addEntry;
 let EXPORT_TABLES: typeof import('../db/exportSchema.js').EXPORT_TABLES;
 let buildExportZip: typeof import('./exports/exportService.js').buildExportZip;
 let importFromZipBuffer: typeof import('./importService.js').importFromZipBuffer;
+let importFromZipFile: typeof import('./importService.js').importFromZipFile;
+let batchLines: typeof import('./importService.js').batchLines;
 let ImportError: typeof import('./importService.js').ImportError;
 let EXPORT_FORMAT_VERSION: typeof import('../db/exportSchema.js').EXPORT_FORMAT_VERSION;
 
@@ -84,7 +87,8 @@ beforeAll(async () => {
   const ih = await import('../db/inputHistory.js');
   addInputHistory = ih.addEntry;
   ({ buildExportZip } = await import('./exports/exportService.js'));
-  ({ importFromZipBuffer, ImportError } = await import('./importService.js'));
+  ({ importFromZipBuffer, importFromZipFile, batchLines, ImportError } =
+    await import('./importService.js'));
   ({ EXPORT_FORMAT_VERSION, EXPORT_TABLES } = await import('../db/exportSchema.js'));
 });
 
@@ -1998,6 +2002,50 @@ describe('importFromZipBuffer — avatar sets', () => {
   });
 });
 
+describe('batchLines', () => {
+  async function* feed(lines: string[]): AsyncGenerator<string> {
+    yield* lines;
+  }
+  async function batches(lines: string[], maxLines: number, maxChars: number) {
+    const out: string[][] = [];
+    for await (const batch of batchLines(feed(lines), maxLines, maxChars)) out.push(batch);
+    return out;
+  }
+
+  it('ends a batch at the line count', async () => {
+    expect(await batches(['a', 'b', 'c', 'd', 'e'], 2, 1000)).toEqual([
+      ['a', 'b'],
+      ['c', 'd'],
+      ['e'],
+    ]);
+  });
+
+  it('ends a batch once its text reaches the bound, on the line that crossed it', async () => {
+    const long = 'x'.repeat(10);
+    expect(await batches(['aa', 'bb', long, 'cc', long, long], 1000, 12)).toEqual([
+      ['aa', 'bb', long],
+      ['cc', long],
+      [long],
+    ]);
+  });
+
+  // The count starts over with each batch.
+  it('holds no more than the bound and one line, however long the input', async () => {
+    const lines = Array.from({ length: 500 }, (_, i) => 'y'.repeat((i % 7) + 1));
+    const out = await batches(lines, 1000, 20);
+    expect(out.flat()).toEqual(lines);
+    for (const batch of out) {
+      expect(batch.join('').length).toBeLessThan(20 + 7);
+    }
+    expect(out.length).toBeGreaterThan(50);
+  });
+
+  it('yields nothing for no lines, and keeps empty lines', async () => {
+    expect(await batches([], 10, 10)).toEqual([]);
+    expect(await batches(['', '', ''], 2, 10)).toEqual([['', ''], ['']]);
+  });
+});
+
 // Limits are injected small so the test archives stay small.
 describe('import archive bounds', () => {
   const limits = {
@@ -2006,6 +2054,7 @@ describe('import archive bounds', () => {
     thumbnailBytes: 64,
     thumbnailsTotalBytes: 128,
     ndjsonLineBytes: 512,
+    messageBatchChars: 4096,
     entries: 8,
   };
 
@@ -2064,6 +2113,61 @@ describe('import archive bounds', () => {
     const extra: Record<string, Buffer> = {};
     for (let i = 0; i < 20; i++) extra[`thumbnails/${i}.webp`] = Buffer.from('x');
     expect((await rejection(user, await archive(extra))).code).toBe('too_many_entries');
+  });
+
+  // yauzl keeps the archive's file open while an entry stream lives, so a loop
+  // left early has to end the stream itself (#1763).
+  it('lets go of the archive when messages.ndjson fails partway', async () => {
+    // A bad first line, then enough that will not compress to leave most of the
+    // entry unread when the first batch throws.
+    const rest = Array.from({ length: 8192 }, () => randomBytes(128).toString('hex')).join('\n');
+    const buf = await archive({ 'messages.ndjson': Buffer.from(`not json\n${rest}\n`) });
+    const zipPath = path.join(
+      os.tmpdir(),
+      `lurker-import-fd-${randomBytes(8).toString('hex')}.lurk`,
+    );
+    fs.writeFileSync(zipPath, buf);
+    const openFds = () => fs.readdirSync('/dev/fd').length;
+    try {
+      const fail = async () => {
+        const user = createUser(`bounds_fd_${randomBytes(4).toString('hex')}`);
+        const err = await importFromZipFile(user.id, zipPath, {
+          ...limits,
+          messageBatchChars: 1,
+        }).catch((e: unknown) => e);
+        expect((err as InstanceType<typeof ImportError>).code).toBe('bad_messages');
+        // The close is asynchronous.
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      };
+      // Once first: anything opened lazily is open before the count.
+      await fail();
+      const before = openFds();
+      for (let i = 0; i < 5; i++) await fail();
+      expect(openFds()).toBe(before);
+    } finally {
+      fs.unlinkSync(zipPath);
+    }
+  });
+
+  it('imports every row whatever the batch size', async () => {
+    const { alice } = seedAlice();
+    const exported = await exportToBuffer(alice.id, { includeMessages: true });
+    const count = async (messageBatchChars: number) => {
+      const to = createUser(`bounds_b_${randomBytes(4).toString('hex')}`);
+      const result = await importFromZipBuffer(to.id, exported, {
+        ...limits,
+        manifestBytes: 64 * 1024,
+        jsonBytes: 1024 * 1024,
+        ndjsonLineBytes: 64 * 1024,
+        entries: 1000,
+        messageBatchChars,
+      });
+      return result.counts.messages;
+    };
+    const whole = await count(1024 * 1024);
+    expect(whole).toBeGreaterThan(1);
+    // One line a batch.
+    expect(await count(1)).toBe(whole);
   });
 
   it('accepts CR-separated messages.ndjson rows', async () => {
