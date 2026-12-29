@@ -184,6 +184,50 @@ describe('DELETE /api/avatar-sets/:id', () => {
   });
 });
 
+// yauzl reports bad deflate data on the entry's stream and leaves the stream
+// alive, which holds the upload's file open (#1763).
+describe('a zip with a damaged entry', () => {
+  it('skips it, keeps the rest, and lets go of the file', async () => {
+    const fs = await import('fs');
+    const os = await import('os');
+    const path = await import('path');
+    const { randomBytes } = await import('crypto');
+    const avatarSets = (await import('../services/avatarSetsService.js')).default;
+    // First in the archive, and large: most of it is unread when it fails.
+    const zip = await zipOf({
+      '0-broken.png': randomBytes(1024 * 1024),
+      'a.png': await png('#ff0000'),
+      'b.png': await png('#00ff00'),
+      'c.png': await png('#0000ff'),
+      'd.png': await png('#ffff00'),
+    });
+    // The first entry's data follows its local header: 30 bytes, the name, the
+    // extra field. 0x07 opens a final block of a type deflate does not have.
+    expect(zip.readUInt32LE(0)).toBe(0x04034b50);
+    zip[30 + zip.readUInt16LE(26) + zip.readUInt16LE(28)] = 0x07;
+    const zipPath = path.join(os.tmpdir(), `lurker-avatars-${randomBytes(8).toString('hex')}.zip`);
+    fs.writeFileSync(zipPath, zip);
+    const openFds = () => fs.readdirSync('/dev/fd').length;
+    try {
+      const walk = async (name: string) => {
+        const res = await avatarSets.createFromZip(alice.id, name, zipPath);
+        expect(res.ok && res.set.count).toBe(4);
+        expect(res.ok && res.skipped).toEqual([{ name: '0-broken.png', reason: 'damaged' }]);
+        // The close is asynchronous.
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        if (res.ok) avatarSets.remove(alice.id, res.set.id);
+      };
+      // Once first: anything opened lazily is open before the count.
+      await walk('Damaged 0');
+      const before = openFds();
+      for (let i = 1; i <= 5; i++) await walk(`Damaged ${i}`);
+      expect(openFds()).toBe(before);
+    } finally {
+      fs.unlinkSync(zipPath);
+    }
+  });
+});
+
 describe('a zip that is mostly junk', () => {
   it('finds the images past hundreds of files that are not', async () => {
     const entries: Record<string, Buffer> = {};
