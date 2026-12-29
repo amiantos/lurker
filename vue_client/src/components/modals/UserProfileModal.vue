@@ -24,41 +24,42 @@
     </template>
 
     <div class="body">
-      <section v-if="hasDetails" class="section">
+      <section v-if="hasDetails" ref="details" class="section">
         <!-- Served through the media proxy, never the origin (#607). -->
         <img v-if="meta?.avatarUrl" class="avatar" :src="meta.avatarUrl" alt="" />
+        <!-- Each row's data-row names its entry in `rows`, for the copy (#1736). -->
         <dl>
           <template v-if="meta?.displayName">
-            <dt>Display name</dt>
-            <dd><RenderSegments :segments="displayNameSegments" /></dd>
+            <dt data-row="display">Display name</dt>
+            <dd data-row="display"><RenderSegments :segments="displayNameSegments" /></dd>
           </template>
           <template v-if="whois?.real_name">
-            <dt>Real name</dt>
-            <dd>{{ whois.real_name }}</dd>
+            <dt data-row="real">Real name</dt>
+            <dd data-row="real">{{ whois.real_name }}</dd>
           </template>
           <template v-if="meta?.pronouns">
-            <dt>Pronouns</dt>
-            <dd>{{ meta.pronouns }}</dd>
+            <dt data-row="pronouns">Pronouns</dt>
+            <dd data-row="pronouns">{{ meta.pronouns }}</dd>
           </template>
           <template v-if="meta?.status">
-            <dt>Status</dt>
-            <dd>{{ meta.status }}</dd>
+            <dt data-row="status">Status</dt>
+            <dd data-row="status">{{ meta.status }}</dd>
           </template>
           <template v-if="localTime">
-            <dt>Local time</dt>
-            <dd>{{ localTime }} <span class="muted">({{ meta?.tz }})</span></dd>
+            <dt data-row="time">Local time</dt>
+            <dd data-row="time">{{ localTime }} <span class="muted">({{ meta?.tz }})</span></dd>
           </template>
           <template v-if="meta?.homepage">
-            <dt>Homepage</dt>
-            <dd>
+            <dt data-row="homepage">Homepage</dt>
+            <dd data-row="homepage">
               <a class="msg-link" :href="meta.homepage" target="_blank" rel="noreferrer noopener">{{
                 meta.homepage
               }}</a>
             </dd>
           </template>
           <template v-if="hostmask">
-            <dt>Hostmask</dt>
-            <dd>
+            <dt data-row="hostmask">Hostmask</dt>
+            <dd data-row="hostmask">
               <code>{{ hostmask }}</code>
               <button type="button" class="link inline" title="Copy hostmask" @click="copyHostmask">
                 <CopyIcon />
@@ -66,41 +67,41 @@
             </dd>
           </template>
           <template v-if="actualHost">
-            <dt>Connected from</dt>
-            <dd>
+            <dt data-row="from">Connected from</dt>
+            <dd data-row="from">
               <code>{{ actualHost }}</code>
             </dd>
           </template>
           <template v-if="account">
-            <dt>Account</dt>
-            <dd>{{ account }}</dd>
+            <dt data-row="account">Account</dt>
+            <dd data-row="account">{{ account }}</dd>
           </template>
           <template v-if="whois?.server">
-            <dt>Server</dt>
-            <dd>
+            <dt data-row="server">Server</dt>
+            <dd data-row="server">
               {{ whois.server }}
               <span v-if="whois.server_info" class="muted">({{ whois.server_info }})</span>
             </dd>
           </template>
           <template v-if="idleLabel">
-            <dt>Idle</dt>
-            <dd>{{ idleLabel }}</dd>
+            <dt data-row="idle">Idle</dt>
+            <dd data-row="idle">{{ idleLabel }}</dd>
           </template>
           <template v-if="signonLabel">
-            <dt>Signed on</dt>
-            <dd>{{ signonLabel }}</dd>
+            <dt data-row="signon">Signed on</dt>
+            <dd data-row="signon">{{ signonLabel }}</dd>
           </template>
           <template v-if="alsoLines.length">
-            <dt>Also</dt>
-            <dd class="also">
+            <dt data-row="also">Also</dt>
+            <dd data-row="also" class="also">
               <span v-for="(segments, i) in alsoLines" :key="i"
                 ><RenderSegments :segments="segments"
               /></span>
             </dd>
           </template>
           <template v-if="channelsList.length">
-            <dt>Channels</dt>
-            <dd class="channels">
+            <dt data-row="channels">Channels</dt>
+            <dd data-row="channels" class="channels">
               <button
                 v-for="ch in channelsList"
                 :key="ch.name"
@@ -171,7 +172,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import AppModal from '../AppModal.vue';
 import IgnoreModal from './IgnoreModal.vue';
 import NickMetadataEditor from '../NickMetadataEditor.vue';
@@ -188,6 +189,8 @@ import { useNow } from '../../composables/useNow.js';
 import { sameName } from '../../utils/foldName.js';
 import { splitChannelToken } from '../../utils/memberPrefix.js';
 import { formattingSegments } from '../../utils/nickColor.js';
+import { touches, trimBlankEdges } from '../../lib/copyLog.js';
+import { profileLines, profileRowsInSelection, type ProfileRow } from '../../lib/copyProfile.js';
 import RenderSegments from '../messages/RenderSegments.vue';
 import { isPeerAway, isPeerOffline, isPeerOnline } from '../../utils/peerPresence.js';
 import {
@@ -294,13 +297,33 @@ const hostmask = computed(() => {
   return `${props.nick}!${ident || '*'}@${host || '*'}`;
 });
 
+// irc-framework keeps the username of a 338 and drops a 378's
+// (`:is connecting from user@host ip`), so that one is read off the line. A `*`
+// there says nothing.
+function hostLineUser(raw: unknown, host: unknown): string {
+  if (!Array.isArray(raw) || typeof host !== 'string' || !host) return '';
+  for (const line of raw) {
+    if (typeof line !== 'string' || !/^(?::\S+ )?378 /.test(line)) continue;
+    const at = line.lastIndexOf(`@${host} `);
+    const user = at === -1 ? '' : line.slice(line.lastIndexOf(' ', at) + 1, at);
+    if (user && user !== '*') return user;
+  }
+  return '';
+}
+
 const actualHost = computed(() => {
   if (!whois.value) return '';
-  return [whois.value.actual_hostname, whois.value.actual_ip].filter(Boolean).join(' ');
+  const { actual_hostname: host, actual_ip: ip } = whois.value;
+  const user = whois.value.actual_username || hostLineUser(whois.value.raw, host);
+  return [user && host ? `${user}@${host}` : host, ip].filter(Boolean).join(' ');
 });
 
 interface Chip {
   label: string;
+  // What a copy writes for it (#1736): the reply's own words where it has any.
+  line: string;
+  // A WHOIS fact, so part of the copied whois.
+  whois?: boolean;
   tone: 'good' | 'neutral' | 'warn';
   icon?: LucideIcon;
 }
@@ -308,14 +331,28 @@ const chips = computed<Chip[]>(() => {
   const out: Chip[] = [];
   const w = whois.value;
   if (w) {
-    if (w.secure) out.push({ label: 'TLS', tone: 'good', icon: LockIcon });
-    if (w.bot) out.push({ label: 'Bot', tone: 'neutral', icon: BotIcon });
-    if (w.operator) out.push({ label: 'IRC operator', tone: 'warn', icon: ShieldHalfIcon });
-    if (w.helpop) out.push({ label: 'Help', tone: 'neutral', icon: InfoIcon });
-    if (w.registered_nick) out.push({ label: 'Registered', tone: 'good', icon: BadgeCheckIcon });
+    const said = (label: string, v: unknown) => {
+      const text = typeof v === 'string' ? plain(v).trim() : '';
+      return text ? `Also: ${text}` : `${label}: yes`;
+    };
+    const add = (label: string, v: unknown, tone: Chip['tone'], icon: LucideIcon) => {
+      if (v) out.push({ label, line: said(label, v), whois: true, tone, icon });
+    };
+    add('TLS', w.secure, 'good', LockIcon);
+    add('Bot', w.bot, 'neutral', BotIcon);
+    add('IRC operator', w.operator, 'warn', ShieldHalfIcon);
+    add('Help', w.helpop, 'neutral', InfoIcon);
+    add('Registered', w.registered_nick, 'good', BadgeCheckIcon);
   }
   // Local user state, not a whois fact: shows without a whois reply.
-  if (isRelay.value) out.push({ label: 'Relay bot', tone: 'neutral', icon: SatelliteDishIcon });
+  if (isRelay.value) {
+    out.push({
+      label: 'Relay bot',
+      line: 'Relay bot: yes',
+      tone: 'neutral',
+      icon: SatelliteDishIcon,
+    });
+  }
   return out;
 });
 
@@ -332,18 +369,18 @@ const alsoText = computed(() => {
     ...list(w.modes),
     ...list(w.certfps ?? w.certfp),
     ...list(w.special),
-    ...list(w.country),
+    // The code is its own parameter on the line, outside the text.
+    ...list(w.country).map((line) =>
+      // As a word of its own: "CA" is not said by "CANADA".
+      w.country_code && !line.split(/[^\p{L}\p{N}]+/u).includes(String(w.country_code))
+        ? `${line} (${w.country_code})`
+        : line,
+    ),
     ...list(w.asn),
     ...list(w.other),
   ];
 });
 const alsoLines = computed(() => alsoText.value.map((line) => formattingSegments(line)));
-
-const whoisText = computed(() => {
-  const raw = whois.value?.raw;
-  if (isNotFound.value || !Array.isArray(raw)) return '';
-  return raw.filter((line) => typeof line === 'string').join('\n');
-});
 
 const idleLabel = computed(() => {
   const idle = whois.value?.idle;
@@ -372,6 +409,122 @@ const channelsList = computed(() => {
     .filter(Boolean)
     .map((token) => splitChannelToken(token, prefix));
 });
+
+function plain(line: string): string {
+  return formattingSegments(line)
+    .map((seg) => seg.text)
+    .join('');
+}
+
+// Rows, then chips. A chip can say what a row already did (an operator's line).
+function copyLines(picked: ProfileRow[], pickedChips: Chip[]): string[] {
+  return [...new Set([...profileLines(picked), ...pickedChips.map((c) => c.line)])];
+}
+
+// The rows as text, in the order drawn. A row here needs its <dt> and <dd> in
+// the template, and the other way round.
+const rows = computed<ProfileRow[]>(() => {
+  const out: ProfileRow[] = [];
+  const add = (id: string, label: string, values: unknown[], fromWhois = true) => {
+    const kept = values.map((v) => String(v ?? '').trim()).filter(Boolean);
+    if (kept.length) out.push({ id, label, values: kept, whois: fromWhois });
+  };
+  const m = meta.value;
+  const w = whois.value;
+  add('display', 'Display name', [plain(m?.displayName ?? '')], false);
+  add('real', 'Real name', [w?.real_name]);
+  add('pronouns', 'Pronouns', [m?.pronouns], false);
+  add('status', 'Status', [m?.status], false);
+  add('time', 'Local time', [localTime.value ? `${localTime.value} (${m?.tz})` : ''], false);
+  add('homepage', 'Homepage', [m?.homepage], false);
+  add('hostmask', 'Hostmask', [hostmask.value]);
+  add('from', 'Connected from', [actualHost.value]);
+  add('account', 'Account', [account.value]);
+  add('server', 'Server', [
+    w?.server ? `${w.server}${w.server_info ? ` (${w.server_info})` : ''}` : '',
+  ]);
+  add('idle', 'Idle', [idleLabel.value]);
+  add('signon', 'Signed on', [signonLabel.value]);
+  add('also', 'Also', alsoText.value.map(plain));
+  add('channels', 'Channels', [channelsList.value.map((ch) => ch.prefix + ch.name).join(' ')]);
+  return out;
+});
+
+// The More menu's copy: the reply as the card reads it, without the server
+// name and numerics of the raw lines (#1736). `/raw WHOIS nick` still shows those.
+const whoisText = computed(() => {
+  if (!whois.value || isNotFound.value) return '';
+  const lines = copyLines(
+    rows.value.filter((row) => row.whois),
+    chips.value.filter((c) => c.whois),
+  );
+  if (!lines.length) return '';
+  if (awayMessage.value) lines.unshift(`Away: ${awayMessage.value}`);
+  return [`Nick: ${props.nick}`, ...lines].join('\n');
+});
+
+// A selection across rows copies as `Label: value` lines. On the document, as
+// MessageList's is: a copy is dispatched where the focus is.
+const details = ref<HTMLElement | null>(null);
+
+// The part of `range` inside `el`.
+function within(range: Range, el: Element): Range {
+  const part = document.createRange();
+  part.selectNodeContents(el);
+  if (!range.intersectsNode(el)) {
+    part.collapse(true);
+    return part;
+  }
+  if (range.compareBoundaryPoints(Range.START_TO_START, part) > 0) {
+    part.setStart(range.startContainer, range.startOffset);
+  }
+  if (range.compareBoundaryPoints(Range.END_TO_END, part) < 0) {
+    part.setEnd(range.endContainer, range.endOffset);
+  }
+  return part;
+}
+function onDocumentCopy(e: ClipboardEvent): void {
+  const root = details.value;
+  const selection = window.getSelection();
+  if (!root || !e.clipboardData || !selection || selection.isCollapsed) return;
+  const field = e.target;
+  if (
+    (field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement) &&
+    (field.selectionStart === null || field.selectionStart !== field.selectionEnd)
+  ) {
+    return;
+  }
+  // Firefox can hold several ranges: first one's start to the last one's end.
+  const range = selection.getRangeAt(0).cloneRange();
+  const tail = selection.getRangeAt(selection.rangeCount - 1);
+  range.setEnd(tail.endContainer, tail.endOffset);
+  // The rows and their chips. A selection may run past them over blank space
+  // (a drag's end, a triple-click's); one with words from elsewhere is not ours.
+  if (range.collapsed || range.toString().trim() !== within(range, root).toString().trim()) {
+    return;
+  }
+  const picked = profileRowsInSelection(root, range);
+  if (!picked.ids.length) return;
+  const chipEls = Array.from(root.querySelectorAll('.chip'));
+  const pickedChips = chips.value.filter((_, i) => chipEls[i] && touches(range, chipEls[i]));
+  let text: string;
+  if (picked.withinCell && !pickedChips.length) {
+    // The browser's text, less the line breaks a triple-click adds.
+    const own = selection.toString();
+    text = trimBlankEdges(own);
+    if (!text || text === own) return;
+  } else {
+    text = copyLines(
+      rows.value.filter((row) => picked.ids.includes(row.id)),
+      pickedChips,
+    ).join('\n');
+    if (!text) return;
+  }
+  e.clipboardData.setData('text/plain', text);
+  e.preventDefault();
+}
+onMounted(() => document.addEventListener('copy', onDocumentCopy));
+onBeforeUnmount(() => document.removeEventListener('copy', onDocumentCopy));
 
 const isLookingUp = computed(() => whoisStore.isRefreshing(props.networkId, props.nick));
 

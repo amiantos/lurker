@@ -258,19 +258,221 @@ describe('UserProfileModal — copy whois', () => {
     return useContextMenu().state.items;
   };
 
-  it('copies the reply as the network sent it', async () => {
+  it('copies the reply as the card reads it, not the raw lines (#1736)', async () => {
     const writeText = vi.fn<(text: string) => Promise<void>>(() => Promise.resolve());
     vi.stubGlobal('navigator', { clipboard: { writeText } });
-    const raw = [
-      ':irc.example.test 311 me bob u h.test * :\x02Bob\x02 Example',
-      ':irc.example.test 317 me bob 125 1700000000 :seconds idle, signon time',
-      ':irc.example.test 318 me bob :End of /WHOIS list.',
-    ];
-    useWhoisStore().applyResult(NET, { nick: 'bob', ident: 'u', hostname: 'h.test', raw });
+    useWhoisStore().applyResult(NET, {
+      nick: 'bob',
+      ident: 'u',
+      hostname: 'h.test',
+      real_name: 'Bob Example',
+      server: 'irc.example.test',
+      server_info: 'Example',
+      channels: '@#foo #bar',
+      secure: true,
+      actual_username: 'realuser',
+      actual_hostname: 'real.test',
+      actual_ip: '192.0.2.7',
+      operator: 'is an IRC Operator',
+      registered_nick: 'has identified for this nick',
+      country: 'is connecting from Germany',
+      country_code: 'DE',
+      modes: '\x02is using modes\x02 +i',
+      raw: [':irc.example.test 311 me bob u h.test * :Bob Example'],
+    });
+    // What the nick published is not the whois.
+    useNetworksStore().applyUserMetadata(NET, 'bob', { pronouns: 'he/him' });
     const items = await moreItems(open('bob'));
     items.find((i) => i.label === 'Copy whois')?.onClick?.();
-    expect(writeText).toHaveBeenCalledWith(raw.join('\n'));
+    expect(writeText).toHaveBeenCalledWith(
+      [
+        'Nick: bob',
+        'Real name: Bob Example',
+        'Hostmask: bob!u@h.test',
+        'Connected from: realuser@real.test 192.0.2.7',
+        'Server: irc.example.test (Example)',
+        // The operator line once, though its chip says it too.
+        'Also: is an IRC Operator',
+        'Also: is using modes +i',
+        'Also: is connecting from Germany (DE)',
+        'Channels: @#foo #bar',
+        'TLS: yes',
+        'Also: has identified for this nick',
+      ].join('\n'),
+    );
     vi.unstubAllGlobals();
+  });
+
+  // A selection, then the copy event the browser would send.
+  const copyAll = (w: ReturnType<typeof open>, from = 'dl', to = from) => {
+    const range = document.createRange();
+    range.setStartBefore(w.find(from).element);
+    range.setEndAfter(w.find(to).element);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    const data: Record<string, string> = {};
+    const e = new Event('copy', { bubbles: true, cancelable: true });
+    Object.defineProperty(e, 'clipboardData', {
+      value: { setData: (type: string, text: string) => (data[type] = text) },
+    });
+    document.dispatchEvent(e);
+    selection.removeAllRanges();
+    return { text: data['text/plain'], prevented: e.defaultPrevented };
+  };
+
+  it('copies a selection across rows as label and value lines (#1736)', () => {
+    useWhoisStore().applyResult(NET, {
+      nick: 'bob',
+      ident: 'u',
+      hostname: 'h.test',
+      real_name: 'Bob Example',
+      actual_hostname: 'real.test',
+      account: 'bobacct',
+      server: 'irc.example.test',
+      server_info: 'Example',
+      idle: 300,
+      channels: '@#foo #bar',
+      modes: 'is using modes +i',
+      certfp: 'has client certificate fingerprint ab12',
+    });
+    useNetworksStore().applyUserMetadata(NET, 'bob', {
+      displayName: '\x02Bobby\x02',
+      pronouns: 'he/him',
+      status: 'afk',
+      tz: 'Asia/Tokyo',
+      homepage: 'https://bob.test',
+    });
+    const w = mount(UserProfileModal, {
+      props: { nick: 'bob', networkId: NET },
+      attachTo: document.body,
+    });
+    const copied = copyAll(w);
+    expect(copied.prevented).toBe(true);
+    const lines = copied.text!.split('\n');
+    expect(lines).toContain('Display name: Bobby');
+    expect(lines).toContain('Hostmask: bob!u@h.test');
+    expect(lines).toContain('Server: irc.example.test (Example)');
+    expect(lines).toContain('Idle: 5m');
+    expect(lines).toContain('Also: is using modes +i');
+    expect(lines).toContain('Also: has client certificate fingerprint ab12');
+    expect(lines).toContain('Channels: @#foo #bar');
+    // Every row drawn has its line, in the order drawn: the template and the
+    // row list are kept by hand.
+    const drawn = w.findAll('dt').map((dt) => dt.text());
+    expect(drawn.length).toBeGreaterThanOrEqual(12);
+    expect([...new Set(lines.map((line) => line.slice(0, line.indexOf(': '))))]).toEqual(drawn);
+    for (const dt of w.findAll('dt')) {
+      const dd = dt.element.nextElementSibling as HTMLElement;
+      expect(dd.dataset.row).toBe((dt.element as HTMLElement).dataset.row);
+      const squashed = dd.textContent!.replace(/\s+/g, '');
+      const mine = lines
+        .filter((line) => line.startsWith(`${dt.text()}: `))
+        .map((line) => line.slice(dt.text().length + 2))
+        .join('');
+      expect(mine.replace(/\s+/g, '')).toBe(squashed);
+    }
+    w.unmount();
+  });
+
+  const connectedFrom = (whois: Record<string, unknown>) => {
+    useWhoisStore().applyResult(NET, { nick: 'bob', ident: 'u', hostname: 'h.test', ...whois });
+    const w = open('bob');
+    const dt = w.findAll('dt').find((el) => el.text() === 'Connected from');
+    return dt ? (dt.element.nextElementSibling as HTMLElement).textContent!.trim() : null;
+  };
+
+  it('reads the real username off a 378, which the library drops', () => {
+    const host = { actual_hostname: 'real.test', actual_ip: '192.0.2.7' };
+    expect(
+      connectedFrom({
+        ...host,
+        raw: [':irc.example.test 378 me bob :is connecting from realuser@real.test 192.0.2.7'],
+      }),
+    ).toBe('realuser@real.test 192.0.2.7');
+    expect(
+      connectedFrom({
+        ...host,
+        raw: [':irc.example.test 378 me bob :is connecting from *@real.test 192.0.2.7'],
+      }),
+    ).toBe('real.test 192.0.2.7');
+    expect(connectedFrom(host)).toBe('real.test 192.0.2.7');
+  });
+
+  it('adds a country code the line does not say as a word', () => {
+    const also = (whois: Record<string, unknown>) => {
+      useWhoisStore().applyResult(NET, { nick: 'bob', ident: 'u', ...whois });
+      return open('bob')
+        .findAll('dd.also span')
+        .map((s) => s.text());
+    };
+    expect(also({ country: 'is connecting from CANADA', country_code: 'CA' })).toEqual([
+      'is connecting from CANADA (CA)',
+    ]);
+    expect(also({ country: 'is connecting from Canada (CA)', country_code: 'CA' })).toEqual([
+      'is connecting from Canada (CA)',
+    ]);
+  });
+
+  const attached = () =>
+    mount(UserProfileModal, { props: { nick: 'bob', networkId: NET }, attachTo: document.body });
+
+  it('pairs the rows of a selection that runs on over the chips', () => {
+    useWhoisStore().applyResult(NET, {
+      nick: 'bob',
+      ident: 'u',
+      hostname: 'h.test',
+      real_name: 'Bob Example',
+      secure: true,
+      bot: 'is a bot',
+    });
+    const w = attached();
+    expect(copyAll(w, 'dl', '.chips').text).toBe(
+      ['Real name: Bob Example', 'Hostmask: bob!u@h.test', 'TLS: yes', 'Also: is a bot'].join('\n'),
+    );
+    w.unmount();
+  });
+
+  it('trims a one-value selection that ends past the rows', () => {
+    useWhoisStore().applyResult(NET, { nick: 'bob', ident: 'u', hostname: 'h.test' });
+    const w = attached();
+    // A triple-click on the last value ends at the start of the next section.
+    const range = document.createRange();
+    range.setStart(w.find('dd code').element.firstChild!, 0);
+    range.setEnd(w.find('.note-section').element, 0);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    vi.spyOn(selection, 'toString').mockReturnValue('bob!u@h.test\n\n');
+    const data: Record<string, string> = {};
+    const e = new Event('copy', { bubbles: true, cancelable: true });
+    Object.defineProperty(e, 'clipboardData', {
+      value: { setData: (type: string, text: string) => (data[type] = text) },
+    });
+    document.dispatchEvent(e);
+    expect(data['text/plain']).toBe('bob!u@h.test');
+    vi.restoreAllMocks();
+    selection.removeAllRanges();
+    w.unmount();
+  });
+
+  it('leaves a selection with words from outside the details to the browser', () => {
+    useWhoisStore().applyResult(NET, { nick: 'bob', ident: 'u', hostname: 'h.test' });
+    const w = attached();
+    expect(copyAll(w, 'h2', 'dl').prevented).toBe(false);
+    w.unmount();
+  });
+
+  it('leaves a copy alone once the card is gone', () => {
+    useWhoisStore().applyResult(NET, { nick: 'bob', ident: 'u', hostname: 'h.test' });
+    const w = mount(UserProfileModal, {
+      props: { nick: 'bob', networkId: NET },
+      attachTo: document.body,
+    });
+    w.unmount();
+    const e = new Event('copy', { bubbles: true, cancelable: true });
+    document.dispatchEvent(e);
+    expect(e.defaultPrevented).toBe(false);
   });
 
   it('is not offered with no reply, or for a nick that is not there', async () => {
