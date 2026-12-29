@@ -258,19 +258,121 @@ describe('UserProfileModal — copy whois', () => {
     return useContextMenu().state.items;
   };
 
-  it('copies the reply as the network sent it', async () => {
+  it('copies the reply as the card reads it, not the raw lines (#1736)', async () => {
     const writeText = vi.fn<(text: string) => Promise<void>>(() => Promise.resolve());
     vi.stubGlobal('navigator', { clipboard: { writeText } });
-    const raw = [
-      ':irc.example.test 311 me bob u h.test * :\x02Bob\x02 Example',
-      ':irc.example.test 317 me bob 125 1700000000 :seconds idle, signon time',
-      ':irc.example.test 318 me bob :End of /WHOIS list.',
-    ];
-    useWhoisStore().applyResult(NET, { nick: 'bob', ident: 'u', hostname: 'h.test', raw });
+    useWhoisStore().applyResult(NET, {
+      nick: 'bob',
+      ident: 'u',
+      hostname: 'h.test',
+      real_name: 'Bob Example',
+      server: 'irc.example.test',
+      server_info: 'Example',
+      channels: '@#foo #bar',
+      secure: true,
+      modes: '\x02is using modes\x02 +i',
+      raw: [':irc.example.test 311 me bob u h.test * :Bob Example'],
+    });
+    // What the nick published is not the whois.
+    useNetworksStore().applyUserMetadata(NET, 'bob', { pronouns: 'he/him' });
     const items = await moreItems(open('bob'));
     items.find((i) => i.label === 'Copy whois')?.onClick?.();
-    expect(writeText).toHaveBeenCalledWith(raw.join('\n'));
+    expect(writeText).toHaveBeenCalledWith(
+      [
+        'Nick: bob',
+        'Real name: Bob Example',
+        'Hostmask: bob!u@h.test',
+        'Server: irc.example.test (Example)',
+        'Also: is using modes +i',
+        'Channels: @#foo #bar',
+        'Flags: TLS',
+      ].join('\n'),
+    );
     vi.unstubAllGlobals();
+  });
+
+  // A selection over the whole list, then the copy event the browser would send.
+  const copyAll = (w: ReturnType<typeof open>) => {
+    const dl = w.find('dl').element;
+    const range = document.createRange();
+    range.selectNodeContents(dl);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    const data: Record<string, string> = {};
+    const e = new Event('copy', { bubbles: true, cancelable: true });
+    Object.defineProperty(e, 'clipboardData', {
+      value: { setData: (type: string, text: string) => (data[type] = text) },
+    });
+    document.dispatchEvent(e);
+    selection.removeAllRanges();
+    return { text: data['text/plain'], prevented: e.defaultPrevented };
+  };
+
+  it('copies a selection across rows as label and value lines (#1736)', () => {
+    useWhoisStore().applyResult(NET, {
+      nick: 'bob',
+      ident: 'u',
+      hostname: 'h.test',
+      real_name: 'Bob Example',
+      actual_hostname: 'real.test',
+      account: 'bobacct',
+      server: 'irc.example.test',
+      server_info: 'Example',
+      idle: 300,
+      channels: '@#foo #bar',
+      modes: 'is using modes +i',
+      certfp: 'has client certificate fingerprint ab12',
+    });
+    useNetworksStore().applyUserMetadata(NET, 'bob', {
+      displayName: '\x02Bobby\x02',
+      pronouns: 'he/him',
+      status: 'afk',
+      tz: 'Asia/Tokyo',
+      homepage: 'https://bob.test',
+    });
+    const w = mount(UserProfileModal, {
+      props: { nick: 'bob', networkId: NET },
+      attachTo: document.body,
+    });
+    const copied = copyAll(w);
+    expect(copied.prevented).toBe(true);
+    const lines = copied.text!.split('\n');
+    expect(lines).toContain('Display name: Bobby');
+    expect(lines).toContain('Hostmask: bob!u@h.test');
+    expect(lines).toContain('Server: irc.example.test (Example)');
+    expect(lines).toContain('Idle: 5m');
+    expect(lines).toContain('Also: is using modes +i');
+    expect(lines).toContain('Also: has client certificate fingerprint ab12');
+    expect(lines).toContain('Channels: @#foo #bar');
+    // Every row drawn has its line, in the order drawn: the template and the
+    // row list are kept by hand.
+    const drawn = w.findAll('dt').map((dt) => dt.text());
+    expect(drawn.length).toBeGreaterThanOrEqual(12);
+    expect([...new Set(lines.map((line) => line.slice(0, line.indexOf(': '))))]).toEqual(drawn);
+    for (const dt of w.findAll('dt')) {
+      const dd = dt.element.nextElementSibling as HTMLElement;
+      expect(dd.dataset.row).toBe((dt.element as HTMLElement).dataset.row);
+      const squashed = dd.textContent!.replace(/\s+/g, '');
+      const mine = lines
+        .filter((line) => line.startsWith(`${dt.text()}: `))
+        .map((line) => line.slice(dt.text().length + 2))
+        .join('');
+      expect(mine.replace(/\s+/g, '')).toBe(squashed);
+    }
+    w.unmount();
+  });
+
+  it('leaves a copy alone once the card is gone', () => {
+    useWhoisStore().applyResult(NET, { nick: 'bob', ident: 'u', hostname: 'h.test' });
+    const w = mount(UserProfileModal, {
+      props: { nick: 'bob', networkId: NET },
+      attachTo: document.body,
+    });
+    w.unmount();
+    const e = new Event('copy', { bubbles: true, cancelable: true });
+    document.dispatchEvent(e);
+    expect(e.defaultPrevented).toBe(false);
   });
 
   it('is not offered with no reply, or for a nick that is not there', async () => {

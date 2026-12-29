@@ -87,7 +87,7 @@ function unselectable(node: Node, within: Element): boolean {
 
 // A range that only reaches the edge of `el` (a triple-click ending at the
 // start of the next row) intersects it and selects nothing in it.
-function touches(range: Range, el: Element): boolean {
+export function touches(range: Range, el: Element): boolean {
   if (!range.intersectsNode(el)) return false;
   const doc = el.ownerDocument;
   const walker = doc.createTreeWalker(el, NodeFilter.SHOW_TEXT);
