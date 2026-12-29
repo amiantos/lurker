@@ -409,6 +409,67 @@ describe('MessageAttachment — the two card shapes', () => {
   });
 });
 
+describe('MessageAttachment — text-only cards (#1706)', () => {
+  beforeEach(() => {
+    seedSettings();
+    useSettingsStore().values['chat.link_previews.text_only'] = true;
+    layoutChanging.mockClear();
+  });
+
+  const article = preview({
+    url: 'https://news.example/article',
+    kind: 'page',
+    title: 'A headline',
+    description: 'A standfirst.',
+    thumb: '/api/link-preview/media/tokP',
+    thumbWidth: 1200,
+    thumbHeight: 630,
+  });
+
+  it('keeps the title and description and drops the picture, whatever its shape', () => {
+    for (const [w, h] of [
+      [1200, 630],
+      [400, 400],
+    ]) {
+      const wrapper = mount(MessageAttachment, {
+        props: { preview: preview({ ...article, thumbWidth: w, thumbHeight: h }) },
+      });
+      expect(wrapper.find('.card-title').text()).toBe('A headline');
+      expect(wrapper.find('.card-desc').text()).toBe('A standfirst.');
+      expect(wrapper.find('img').exists()).toBe(false);
+      expect(wrapper.find('.card').classes()).toContain('card-text-only');
+      // A column is the hero's arrangement; with no picture the card is a plain row.
+      expect(wrapper.find('.card').classes()).not.toContain('card-column');
+    }
+  });
+
+  it('gives a video no player; its title still links to it', () => {
+    const wrapper = mount(MessageAttachment, { props: { preview: YOUTUBE } });
+    expect(wrapper.find('.card-media').exists()).toBe(false);
+    expect(wrapper.find('.card-play').exists()).toBe(false);
+    expect(wrapper.find('.card-title').attributes('href')).toBe(YOUTUBE.url);
+  });
+
+  it('leaves an inline image alone: that is the inline media setting', () => {
+    const wrapper = mount(MessageAttachment, {
+      props: {
+        preview: preview({ url: 'https://e.test/a.png', kind: 'image', src: '/api/lp/media/a' }),
+      },
+    });
+    expect(wrapper.find('img.inline-image').exists()).toBe(true);
+  });
+
+  it('tells the list before a card changes height on a flip of the setting', async () => {
+    const wrapper = mount(MessageAttachment, { props: { preview: article } });
+    expect(layoutChanging).not.toHaveBeenCalled();
+    useSettingsStore().values['chat.link_previews.text_only'] = false;
+    // Synchronously: the list measures its anchor row before the re-render.
+    expect(layoutChanging).toHaveBeenCalledTimes(1);
+    await nextTick();
+    expect(wrapper.find('.card-hero-img').exists()).toBe(true);
+  });
+});
+
 describe('MessageAttachment — inline image', () => {
   beforeEach(() => seedSettings());
 

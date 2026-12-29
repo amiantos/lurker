@@ -1533,6 +1533,18 @@ export const REGISTRY: readonly SettingOption[] = Object.freeze([
       'server fetches the page, so the site never sees your device. Nothing reaches ' +
       'a video host until you press play.',
   },
+  {
+    key: 'chat.link_previews.text_only',
+    requiresFeature: 'linkPreviews',
+    label: 'Text-only link previews',
+    category: 'chat',
+    group: 'viewing',
+    type: 'bool',
+    default: false,
+    dependsOn: [{ key: 'chat.link_previews.enabled', in: [true] }],
+    description:
+      'Show a card as its title and one line of description, with no picture or ' + 'video player.',
+  },
 
   // WeeChat's irc.look.notice_as_pv, with its values (#1174). Read by the server
   // where the notice is stored, so every device shows it in the same place.

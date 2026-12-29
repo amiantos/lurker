@@ -98,6 +98,9 @@ Links in chat can do more than sit there as text. Two toggles in
 
 - **Link previews** — a link to an article or video unfurls into a card below
   the message: title, description, and a picture when the page offers one.
+  If the cards take up too much room, turn on **Text-only link previews**: each
+  card becomes its title and one line of description, with no picture or video
+  player.
 - **Inline media** — a link that points straight at an image renders the picture
   itself below the message instead of just the URL. A link to a video or audio
   file gets a card naming it; opening one goes to the site hosting it.
