@@ -93,6 +93,15 @@ async function rightClick(
   return !e.defaultPrevented;
 }
 
+// A press and its click, by a mouse or a finger.
+async function click(el: Element, pointerType: 'mouse' | 'touch'): Promise<void> {
+  el.dispatchEvent(
+    new PointerEvent('pointerdown', { bubbles: true, pointerType, clientX: 10, clientY: 10 }),
+  );
+  el.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 10, clientY: 10 }));
+  await settle();
+}
+
 describe('MessageList: right-click', () => {
   beforeEach(async () => {
     selectionBox = new DOMRect(40, 50, 40, 20);
@@ -154,12 +163,51 @@ describe('MessageList: right-click', () => {
     expect(document.querySelector<HTMLElement>('.context-menu')!.style.left).toBe('120px');
   });
 
-  // A left click's menu is not closed by a press on its own line.
-  it('moves a menu a left click opened', async () => {
-    useSettingsStore().values['look.message.hover_actions'] = false;
-    await settle();
+  // A mouse has the right click (#1724).
+  it('opens nothing on a plain mouse click, hover bar on or off', async () => {
+    for (const bar of [true, false]) {
+      useSettingsStore().values['look.message.hover_actions'] = bar;
+      await settle();
+      await click(body(1), 'mouse');
+      expect(menu.state.open).toBe(false);
+    }
+  });
+
+  it('opens on a pen tap', async () => {
+    body(1).dispatchEvent(
+      new PointerEvent('pointerdown', { bubbles: true, pointerType: 'pen', clientX: 10 }),
+    );
     body(1).dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 10, clientY: 10 }));
     await settle();
+    expect(menu.state.open).toBe(true);
+  });
+
+  // Assistive tech: nothing was pressed.
+  it('opens on a click with no press before it', async () => {
+    body(1).dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 10, clientY: 10 }));
+    await settle();
+    expect(menu.state.open).toBe(true);
+    menu.close();
+    await settle();
+    // Also after the mouse was used: its press is not this click's.
+    await click(body(2), 'mouse');
+    expect(menu.state.open).toBe(false);
+    body(1).dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 10, clientY: 10 }));
+    await settle();
+    expect(menu.state.open).toBe(true);
+  });
+
+  // On a touchscreen laptop: the press is spared as the trigger's own.
+  it('closes a menu a tap opened when the mouse clicks the same line', async () => {
+    await click(body(1), 'touch');
+    expect(menu.state.open).toBe(true);
+    await click(body(1), 'mouse');
+    expect(menu.state.open).toBe(false);
+  });
+
+  // A tap's menu is not closed by a press on its own line.
+  it('moves a menu a tap opened', async () => {
+    await click(body(1), 'touch');
     expect(menu.state).toMatchObject({ open: true, x: 10 });
     await rightClick(body(1), { x: 120, y: 90 });
     expect(document.querySelector<HTMLElement>('.context-menu')!.style.left).toBe('120px');
@@ -203,10 +251,7 @@ describe('MessageList: right-click', () => {
   });
 
   it('puts away a menu the same line had open before the browser shows its own', async () => {
-    useSettingsStore().values['look.message.hover_actions'] = false;
-    await settle();
-    body(2).dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 10, clientY: 10 }));
-    await settle();
+    await click(body(2), 'touch');
     expect(menu.state.open).toBe(true);
     expect(await rightClick(row(2).querySelector('a')!)).toBe(true);
     expect(menu.state.open).toBe(false);
