@@ -566,6 +566,35 @@ describe('reconnect on return to the page', () => {
     expect(connected.value).toBe(false);
   });
 
+  it('a send late in the heartbeat ping’s wait does not put its verdict off', async () => {
+    const ws = await signedInSocket();
+    ws.accept();
+    ws.alive = true;
+    await vi.advanceTimersByTimeAsync(121_000);
+    ws.alive = false;
+    // The heartbeat pings at 135s: dead at 155s. The send comes at 149s.
+    await vi.advanceTimersByTimeAsync(28_000);
+    void socketSendWithAck({ type: 'send' });
+    await vi.advanceTimersByTimeAsync(5_900);
+    expect(connected.value).toBe(true);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(connected.value).toBe(false);
+  });
+
+  it('a send whose ping was answered pings again when its ack times out', async () => {
+    const ws = await signedInSocket();
+    ws.accept();
+    ws.alive = true;
+    void socketSendWithAck({ type: 'send' });
+    await vi.advanceTimersByTimeAsync(1_000);
+    // The link dies with the ack still owed.
+    ws.alive = false;
+    await vi.advanceTimersByTimeAsync(7_000);
+    expect(ws.sent.at(-1)).toEqual({ type: 'ping' });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(connected.value).toBe(false);
+  });
+
   it('a burst of requests sends one ping', async () => {
     const ws = await signedInSocket();
     ws.accept();
