@@ -1475,7 +1475,14 @@ export function socketSendWithAck(
       // eslint-disable-next-line promise/no-multiple-resolved
       resolve(result);
     };
-    const timer = setTimeout(() => settle({ ok: false, error: 'timeout' }), timeoutMs);
+    const sentOn = socket;
+    const timer = setTimeout(() => {
+      settle({ ok: false, error: 'timeout' });
+      // A network change kills the link under a page that stays on screen, and
+      // nothing tells it (#1801). The deadline of a ping already out stands, or
+      // a run of failed sends would put the verdict off.
+      if (socket === sentOn) probeSocket(false);
+    }, timeoutMs);
     pendingAcks.set(clientId, settle);
     try {
       socket!.send(JSON.stringify(wire));
@@ -1536,8 +1543,8 @@ export function resetSocket(): void {
 // An OPEN socket may be a zombie after a short trip away: Android resets a
 // backgrounded PWA's sockets within 3-8s, and the reset does not always
 // reach the page (#1519).
-function probeSocket(): void {
-  if (send({ type: 'ping' })) armLivenessProbe(true);
+function probeSocket(fresh = true): void {
+  if (send({ type: 'ping' })) armLivenessProbe(fresh);
 }
 
 function refreshSnapshot() {
@@ -1611,7 +1618,10 @@ function wireVisibility() {
   });
   if (typeof window !== 'undefined') {
     window.addEventListener('online', () => {
-      if (!pageHidden()) reconnectNow();
+      if (pageHidden()) return;
+      // A socket opened on the network just left still claims OPEN (#1801).
+      if (socket && socket.readyState === WebSocket.OPEN) probeSocket();
+      else reconnectNow();
     });
   }
 }
