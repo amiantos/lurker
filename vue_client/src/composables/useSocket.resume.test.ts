@@ -507,8 +507,11 @@ describe('reconnect on return to the page', () => {
     await vi.advanceTimersByTimeAsync(121_000);
     expect(sockets).toHaveLength(1);
     ws.alive = false;
-    // The next ping within 15s, 10s for its pong, then the base backoff.
-    await vi.advanceTimersByTimeAsync(15_000 + 10_000 + 1_300);
+    // The next ping within 15s. A stall of under 20s is ridden out.
+    await vi.advanceTimersByTimeAsync(14_000 + 19_000);
+    expect(connected.value).toBe(true);
+    // Then the verdict, and the base backoff.
+    await vi.advanceTimersByTimeAsync(1_000 + 1_300);
     expect(sockets).toHaveLength(2);
   });
 
@@ -531,7 +534,7 @@ describe('reconnect on return to the page', () => {
     expect(ws.sent).toEqual([]);
   });
 
-  it('a send that times out with nothing come back replaces the socket at once', async () => {
+  it('a send into a dead socket times out, and the socket is replaced 10s after the send', async () => {
     const ws = await signedInSocket();
     ws.accept();
     ws.alive = true;
@@ -541,9 +544,33 @@ describe('reconnect on return to the page', () => {
     expect(ws.sent.at(-1)).toEqual({ type: 'ping' });
     await vi.advanceTimersByTimeAsync(8_000);
     expect(await result).toEqual({ ok: false, error: 'timeout' });
+    expect(connected.value).toBe(true);
+    await vi.advanceTimersByTimeAsync(2_000);
     expect(connected.value).toBe(false);
     await vi.advanceTimersByTimeAsync(1_300);
     expect(sockets).toHaveLength(2);
+  });
+
+  it('a send while the heartbeat ping is out is not kept waiting on it, and sends no second ping', async () => {
+    const ws = await signedInSocket();
+    ws.accept();
+    ws.alive = true;
+    await vi.advanceTimersByTimeAsync(121_000);
+    ws.alive = false;
+    // The heartbeat pings at 135s and would wait until 155s.
+    await vi.advanceTimersByTimeAsync(15_000);
+    const frames = ws.sent.length;
+    void socketSendWithAck({ type: 'send' });
+    expect(ws.sent).toHaveLength(frames + 1);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(connected.value).toBe(false);
+  });
+
+  it('a burst of requests sends one ping', async () => {
+    const ws = await signedInSocket();
+    ws.accept();
+    for (let i = 0; i < 5; i++) void socketSendWithAck({ type: 'send' });
+    expect(ws.sent.filter((frame) => frame.type === 'ping')).toHaveLength(1);
   });
 
   it('a send that times out on a socket that answers the ping leaves it alone', async () => {
@@ -555,15 +582,6 @@ describe('reconnect on return to the page', () => {
     expect(await result).toEqual({ ok: false, error: 'timeout' });
     await vi.advanceTimersByTimeAsync(40_000);
     expect(sockets).toHaveLength(1);
-    expect(connected.value).toBe(true);
-  });
-
-  it('a send that times out off screen gives no verdict', async () => {
-    const ws = await signedInSocket();
-    ws.accept();
-    void socketSendWithAck({ type: 'send' });
-    setHidden(true);
-    await vi.advanceTimersByTimeAsync(8_000);
     expect(connected.value).toBe(true);
   });
 

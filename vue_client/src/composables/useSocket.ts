@@ -195,16 +195,16 @@ const LIVENESS_PROBE_TIMEOUT_MS = 10_000;
 let livenessProbeTimer: ReturnType<typeof setTimeout> | null = null;
 // The probe in flight. `answered` is a flag, not a clock comparison: a waking
 // phone may step its clock back.
-let pendingProbe: { socket: WebSocket; answered: boolean } | null = null;
+// `patient` is the heartbeat's: nobody is waiting on it, so it rides out a
+// stalled link that a request's probe would not.
+let pendingProbe: { socket: WebSocket; answered: boolean; patient: boolean } | null = null;
 
 // A page that stays on screen is told nothing when its link dies under it (a
 // change of network, a laptop waking), and a browser has no other way to ask
 // (#1801). The server's own heartbeat is WS-level, which a page cannot see.
 const HEARTBEAT_MS = 15_000;
+const HEARTBEAT_PROBE_TIMEOUT_MS = 20_000;
 let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
-// Counts every inbound frame, so a request can tell whether anything at all
-// came back after it.
-let inboundFrames = 0;
 
 function stopHeartbeat(): void {
   if (heartbeatTimer) {
@@ -218,33 +218,39 @@ function stopHeartbeat(): void {
 function startHeartbeat(): void {
   stopHeartbeat();
   heartbeatTimer = setInterval(() => {
-    if (!pageHidden()) probeSocket(false);
+    if (!pageHidden()) probeSocket(false, true);
   }, HEARTBEAT_MS);
 }
 
 // The callback re-checks socket identity: a probe armed against a dead socket
 // must not close its replacement. `fresh` (a return to the page) restarts the
 // window: time spent hidden or frozen is not the socket's silence.
-function armLivenessProbe(fresh = false): void {
+function probeUnanswered(): boolean {
+  return !!livenessProbeTimer && pendingProbe?.socket === socket && !pendingProbe.answered;
+}
+
+function armLivenessProbe(fresh = false, patient = false): void {
   if (!socket || socket.readyState !== WebSocket.OPEN) return;
   // An unanswered probe keeps its deadline, or successive history fetches would
-  // postpone the verdict on a dead socket indefinitely.
-  if (!fresh && livenessProbeTimer && pendingProbe?.socket === socket && !pendingProbe.answered) {
-    return;
-  }
-  const probe = { socket, answered: false };
+  // postpone the verdict on a dead socket indefinitely. Except the heartbeat's
+  // under a request: someone is waiting now.
+  if (!fresh && probeUnanswered() && (patient || !pendingProbe!.patient)) return;
+  const probe = { socket, answered: false, patient };
   pendingProbe = probe;
   if (livenessProbeTimer) clearTimeout(livenessProbeTimer);
-  livenessProbeTimer = setTimeout(() => {
-    livenessProbeTimer = null;
-    if (pendingProbe === probe) pendingProbe = null;
-    // No verdict from a hidden page: a thawing one runs overdue timers before its
-    // queued frames are delivered. The return that follows re-arms.
-    if (pageHidden()) return;
-    if (socket === probe.socket && socket.readyState === WebSocket.OPEN && !probe.answered) {
-      abandonDeadSocket();
-    }
-  }, LIVENESS_PROBE_TIMEOUT_MS);
+  livenessProbeTimer = setTimeout(
+    () => {
+      livenessProbeTimer = null;
+      if (pendingProbe === probe) pendingProbe = null;
+      // No verdict from a hidden page: a thawing one runs overdue timers before its
+      // queued frames are delivered. The return that follows re-arms.
+      if (pageHidden()) return;
+      if (socket === probe.socket && socket.readyState === WebSocket.OPEN && !probe.answered) {
+        abandonDeadSocket();
+      }
+    },
+    patient ? HEARTBEAT_PROBE_TIMEOUT_MS : LIVENESS_PROBE_TIMEOUT_MS,
+  );
 }
 
 // Listeners are detached first: a browser keeps a socket on a dead link in
@@ -1429,7 +1435,6 @@ function open() {
   socket.addEventListener(
     'message',
     (ev) => {
-      inboundFrames += 1;
       if (pendingProbe) pendingProbe.answered = true;
       handleMessage(ev.data);
     },
@@ -1503,27 +1508,12 @@ export function socketSendWithAck(
       // eslint-disable-next-line promise/no-multiple-resolved
       resolve(result);
     };
-    const sentOn = socket;
-    const framesAtSend = inboundFrames;
-    const timer = setTimeout(() => {
-      settle({ ok: false, error: 'timeout' });
-      // The ping that went with the request has a reply the server does not
-      // wait on anything to give. No frame at all since means the link is
-      // dead (#1801), and the socket is replaced now, not a probe later. No
-      // verdict from a hidden page: a thawing one runs overdue timers before
-      // its queued frames are delivered.
-      if (
-        socket === sentOn &&
-        inboundFrames === framesAtSend &&
-        timeoutMs >= ACK_TIMEOUT_MS &&
-        !pageHidden()
-      ) {
-        abandonDeadSocket();
-      }
-    }, timeoutMs);
+    const timer = setTimeout(() => settle({ ok: false, error: 'timeout' }), timeoutMs);
     pendingAcks.set(clientId, settle);
     try {
       socket!.send(JSON.stringify(wire));
+      // The ack may wait on the IRC server; a ping's reply waits on nothing. A
+      // send into a dead link is found by it (#1801).
       probeSocket(false);
     } catch (_) {
       settle({ ok: false, error: 'disconnected' });
@@ -1583,8 +1573,11 @@ export function resetSocket(): void {
 // An OPEN socket may be a zombie after a short trip away: Android resets a
 // backgrounded PWA's sockets within 3-8s, and the reset does not always
 // reach the page (#1519).
-function probeSocket(fresh = true): void {
-  if (send({ type: 'ping' })) armLivenessProbe(fresh);
+function probeSocket(fresh = true, patient = false): void {
+  // No second ping while one is out: any frame answers it, and a burst of
+  // requests would spend the server's flood allowance twice as fast.
+  if (!fresh && probeUnanswered()) armLivenessProbe(false, patient);
+  else if (send({ type: 'ping' })) armLivenessProbe(fresh, patient);
 }
 
 function refreshSnapshot() {
