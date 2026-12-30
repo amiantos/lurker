@@ -554,6 +554,20 @@ describe('reconnect on return to the page', () => {
     expect(connected.value).toBe(true);
   });
 
+  it('coming back online just after a return does not put the verdict off', async () => {
+    const ws = await signedInSocket();
+    ws.accept();
+    setHidden(true);
+    await vi.advanceTimersByTimeAsync(12_000);
+    setHidden(false);
+    await vi.advanceTimersByTimeAsync(6_000);
+    window.dispatchEvent(new Event('online'));
+    // Still 10s from the return, so the loss is the background's: replaced at once.
+    await vi.advanceTimersByTimeAsync(4_000);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sockets).toHaveLength(2);
+  });
+
   it('coming back online off screen sends nothing', async () => {
     const ws = await signedInSocket();
     ws.accept();

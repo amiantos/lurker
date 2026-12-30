@@ -1619,8 +1619,9 @@ function wireVisibility() {
   if (typeof window !== 'undefined') {
     window.addEventListener('online', () => {
       if (pageHidden()) return;
-      // A socket opened on the network just left still claims OPEN (#1801).
-      if (socket && socket.readyState === WebSocket.OPEN) probeSocket();
+      // A socket opened on the network just left still claims OPEN (#1801). A
+      // ping already out keeps its deadline: the return that sent it is timed.
+      if (socket && socket.readyState === WebSocket.OPEN) probeSocket(false);
       else reconnectNow();
     });
   }
