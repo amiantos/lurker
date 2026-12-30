@@ -30,6 +30,9 @@ class FakeWebSocket {
   // A real browser delivers 'close' on a later task, leaving the socket CLOSING
   // meanwhile. Set to hold the socket there until finishClose().
   deferClose = false;
+  // Answers each ping, as a live server does. Off, the link is dead: sends
+  // vanish and nothing comes back.
+  alive = false;
   private listeners = new Map<string, Set<Listener>>();
   constructor(public url: string) {
     sockets.push(this);
@@ -42,7 +45,13 @@ class FakeWebSocket {
   }
   removeEventListener(): void {}
   send(raw: string): void {
-    this.sent.push(JSON.parse(raw) as Record<string, unknown>);
+    const frame = JSON.parse(raw) as Record<string, unknown>;
+    this.sent.push(frame);
+    if (this.alive && frame.type === 'ping') {
+      setTimeout(() => {
+        if (this.alive && this.readyState === FakeWebSocket.OPEN) this.receive({ kind: 'pong' });
+      }, 50);
+    }
   }
   // A browser fails a CONNECTING socket on close() and fires 'close' either way.
   close(): void {
@@ -471,6 +480,7 @@ describe('reconnect on return to the page', () => {
     expect(ws.sent.at(-1)).toEqual({ type: 'ping' });
     // What was queued for the page lands now: the socket was alive all along.
     ws.receive({ kind: 'pong' });
+    ws.alive = true;
     await vi.advanceTimersByTimeAsync(40_000);
     expect(sockets).toHaveLength(1);
     expect(connected.value).toBe(true);
@@ -481,9 +491,8 @@ describe('reconnect on return to the page', () => {
     ws.accept();
     setHidden(true);
     await vi.advanceTimersByTimeAsync(12_000);
+    ws.alive = true;
     setHidden(false);
-    await vi.advanceTimersByTimeAsync(300);
-    ws.receive({ kind: 'pong' });
     await vi.advanceTimersByTimeAsync(40_000);
     expect(sockets).toHaveLength(1);
     expect(connected.value).toBe(true);
@@ -491,17 +500,47 @@ describe('reconnect on return to the page', () => {
 
   // #1801: a wifi change under a visible tab left every send timing out until
   // a reload.
-  it('a send that times out pings the socket, and replaces one that does not answer', async () => {
+  it('a socket that dies under a page on screen is replaced with nothing sent', async () => {
     const ws = await signedInSocket();
     ws.accept();
+    ws.alive = true;
+    await vi.advanceTimersByTimeAsync(121_000);
+    expect(sockets).toHaveLength(1);
+    ws.alive = false;
+    // The next ping within 15s, 10s for its pong, then the base backoff.
+    await vi.advanceTimersByTimeAsync(15_000 + 10_000 + 1_300);
+    expect(sockets).toHaveLength(2);
+  });
+
+  it('a hidden page is not pinged', async () => {
+    const ws = await signedInSocket();
+    ws.accept();
+    setHidden(true);
     await vi.advanceTimersByTimeAsync(120_000);
+    expect(ws.sent).toEqual([]);
+    expect(sockets).toHaveLength(1);
+  });
+
+  it('the pings stop with the socket', async () => {
+    const ws = await signedInSocket();
+    ws.accept();
+    const running = vi.getTimerCount();
+    resetSocket();
+    expect(vi.getTimerCount()).toBe(running - 1);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(ws.sent).toEqual([]);
+  });
+
+  it('a send that times out with nothing come back replaces the socket at once', async () => {
+    const ws = await signedInSocket();
+    ws.accept();
+    ws.alive = true;
+    await vi.advanceTimersByTimeAsync(121_000);
+    ws.alive = false;
     const result = socketSendWithAck({ type: 'send' });
+    expect(ws.sent.at(-1)).toEqual({ type: 'ping' });
     await vi.advanceTimersByTimeAsync(8_000);
     expect(await result).toEqual({ ok: false, error: 'timeout' });
-    expect(ws.sent.at(-1)).toEqual({ type: 'ping' });
-    expect(sockets).toHaveLength(1);
-    // No pong in 10s, then the base backoff.
-    await vi.advanceTimersByTimeAsync(10_000);
     expect(connected.value).toBe(false);
     await vi.advanceTimersByTimeAsync(1_300);
     expect(sockets).toHaveLength(2);
@@ -510,45 +549,52 @@ describe('reconnect on return to the page', () => {
   it('a send that times out on a socket that answers the ping leaves it alone', async () => {
     const ws = await signedInSocket();
     ws.accept();
-    void socketSendWithAck({ type: 'send' });
+    ws.alive = true;
+    const result = socketSendWithAck({ type: 'send' });
     await vi.advanceTimersByTimeAsync(8_000);
-    ws.receive({ kind: 'pong' });
+    expect(await result).toEqual({ ok: false, error: 'timeout' });
     await vi.advanceTimersByTimeAsync(40_000);
     expect(sockets).toHaveLength(1);
     expect(connected.value).toBe(true);
   });
 
-  it('a second send that times out does not put the verdict off', async () => {
+  it('a send that times out off screen gives no verdict', async () => {
     const ws = await signedInSocket();
     ws.accept();
     void socketSendWithAck({ type: 'send' });
-    await vi.advanceTimersByTimeAsync(1_000);
-    void socketSendWithAck({ type: 'send' });
-    // The first times out at 8s, the second at 9s: dead 10s after the first.
-    await vi.advanceTimersByTimeAsync(16_900);
+    setHidden(true);
+    await vi.advanceTimersByTimeAsync(8_000);
     expect(connected.value).toBe(true);
-    await vi.advanceTimersByTimeAsync(100);
+  });
+
+  it('a dead socket fails a request with a long wait when the ping goes unanswered', async () => {
+    const ws = await signedInSocket();
+    ws.accept();
+    const result = socketSendWithAck({ type: 'get-mode-list' }, { timeoutMs: 35_000 });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await result).toEqual({ ok: false, error: 'disconnected' });
     expect(connected.value).toBe(false);
   });
 
   it('coming back online pings a socket that still claims to be open, and replaces one that does not answer', async () => {
     const ws = await signedInSocket();
     ws.accept();
-    await vi.advanceTimersByTimeAsync(120_000);
+    ws.alive = true;
+    await vi.advanceTimersByTimeAsync(121_000);
+    ws.alive = false;
+    const pings = ws.sent.length;
     window.dispatchEvent(new Event('online'));
-    expect(ws.sent).toEqual([{ type: 'ping' }]);
-    expect(sockets).toHaveLength(1);
+    expect(ws.sent).toHaveLength(pings + 1);
+    // 10s from the event, ahead of the next heartbeat's verdict.
     await vi.advanceTimersByTimeAsync(10_000);
-    await vi.advanceTimersByTimeAsync(1_300);
-    expect(sockets).toHaveLength(2);
+    expect(connected.value).toBe(false);
   });
 
   it('coming back online leaves a socket that answers the ping alone', async () => {
     const ws = await signedInSocket();
     ws.accept();
+    ws.alive = true;
     window.dispatchEvent(new Event('online'));
-    await vi.advanceTimersByTimeAsync(300);
-    ws.receive({ kind: 'pong' });
     await vi.advanceTimersByTimeAsync(40_000);
     expect(sockets).toHaveLength(1);
     expect(connected.value).toBe(true);
@@ -589,6 +635,7 @@ describe('reconnect on return to the page', () => {
     await nextTick();
     expect(sockets).toHaveLength(2);
     sockets[1]!.accept();
+    sockets[1]!.alive = true;
     ws.finishClose();
     await vi.advanceTimersByTimeAsync(40_000);
     expect(sockets).toHaveLength(2);

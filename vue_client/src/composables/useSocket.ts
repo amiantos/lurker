@@ -197,6 +197,31 @@ let livenessProbeTimer: ReturnType<typeof setTimeout> | null = null;
 // phone may step its clock back.
 let pendingProbe: { socket: WebSocket; answered: boolean } | null = null;
 
+// A page that stays on screen is told nothing when its link dies under it (a
+// change of network, a laptop waking), and a browser has no other way to ask
+// (#1801). The server's own heartbeat is WS-level, which a page cannot see.
+const HEARTBEAT_MS = 15_000;
+let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+// Counts every inbound frame, so a request can tell whether anything at all
+// came back after it.
+let inboundFrames = 0;
+
+function stopHeartbeat(): void {
+  if (heartbeatTimer) {
+    clearInterval(heartbeatTimer);
+    heartbeatTimer = null;
+  }
+}
+
+// A hidden page is not pinged: its timers are throttled, and the return to it
+// asks. A ping still unanswered keeps its deadline.
+function startHeartbeat(): void {
+  stopHeartbeat();
+  heartbeatTimer = setInterval(() => {
+    if (!pageHidden()) probeSocket(false);
+  }, HEARTBEAT_MS);
+}
+
 // The callback re-checks socket identity: a probe armed against a dead socket
 // must not close its replacement. `fresh` (a return to the page) restarts the
 // window: time spent hidden or frozen is not the socket's silence.
@@ -253,6 +278,7 @@ function retireSocket(closeSocket = true): { lostInBackground: boolean; livedMs:
   socket = null;
   connected.value = false;
   clearConnectTimer();
+  stopHeartbeat();
   if (livenessProbeTimer) {
     clearTimeout(livenessProbeTimer);
     livenessProbeTimer = null;
@@ -1372,6 +1398,7 @@ function open() {
       clearConnectTimer();
       socketOpenedVisible = !pageHidden();
       socketReturnedAt = null;
+      startHeartbeat();
       // replaceBacklog skips detached buffers, so the reconnect snapshot would
       // leave them stale. Clear the detach synchronously, before any message
       // arrives on the new socket.
@@ -1402,6 +1429,7 @@ function open() {
   socket.addEventListener(
     'message',
     (ev) => {
+      inboundFrames += 1;
       if (pendingProbe) pendingProbe.answered = true;
       handleMessage(ev.data);
     },
@@ -1476,16 +1504,27 @@ export function socketSendWithAck(
       resolve(result);
     };
     const sentOn = socket;
+    const framesAtSend = inboundFrames;
     const timer = setTimeout(() => {
       settle({ ok: false, error: 'timeout' });
-      // A network change kills the link under a page that stays on screen, and
-      // nothing tells it (#1801). The deadline of a ping already out stands, or
-      // a run of failed sends would put the verdict off.
-      if (socket === sentOn) probeSocket(false);
+      // The ping that went with the request has a reply the server does not
+      // wait on anything to give. No frame at all since means the link is
+      // dead (#1801), and the socket is replaced now, not a probe later. No
+      // verdict from a hidden page: a thawing one runs overdue timers before
+      // its queued frames are delivered.
+      if (
+        socket === sentOn &&
+        inboundFrames === framesAtSend &&
+        timeoutMs >= ACK_TIMEOUT_MS &&
+        !pageHidden()
+      ) {
+        abandonDeadSocket();
+      }
     }, timeoutMs);
     pendingAcks.set(clientId, settle);
     try {
       socket!.send(JSON.stringify(wire));
+      probeSocket(false);
     } catch (_) {
       settle({ ok: false, error: 'disconnected' });
     }
@@ -1515,6 +1554,7 @@ export function resetSocket(): void {
   }
   pendingProbe = null;
   clearConnectTimer();
+  stopHeartbeat();
   if (socket) {
     // Abort the listeners so the 'close' reconnect arm can't fire.
     socketListeners?.abort();
