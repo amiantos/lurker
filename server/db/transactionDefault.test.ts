@@ -93,3 +93,25 @@ describe('db.transaction', () => {
     ).toEqual({ n: 1 });
   });
 });
+
+// A call that finds its row has nothing to write, so it must not wait on the
+// write lock the transaction takes.
+describe('reads that usually write nothing', () => {
+  it('ensureOpen and ensureExists return an existing buffer under a foreign write lock', async () => {
+    const { createUser } = await import('./users.js');
+    const { ensureOpen, ensureExists } = await import('./buffers.js');
+    const user = createUser('txdefault');
+    const made = ensureOpen(user.id, null, 'someone');
+    expect(made.created).toBe(true);
+    let open: ReturnType<typeof ensureOpen> | undefined;
+    let exists: ReturnType<typeof ensureExists> | undefined;
+    const { code, ms } = underForeignWriteLock(() => {
+      open = ensureOpen(user.id, null, 'someone');
+      exists = ensureExists(user.id, null, 'someone');
+    });
+    expect(code).toBeUndefined();
+    expect(ms).toBeLessThan(100);
+    expect(open).toEqual({ record: made.record, created: false, reopened: false });
+    expect(exists).toEqual({ record: made.record, created: false });
+  });
+});

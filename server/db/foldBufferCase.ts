@@ -265,5 +265,7 @@ export function foldBufferCase(
   // Apply runs in one transaction, so a failure cannot leave a half-folded
   // buffer; dryRun writes only its connection-local temp table and runs
   // outside one.
-  return dryRun ? work() : db.transaction(work)();
+  // Immediate by name: the tool passes its own connection, not the server's,
+  // and the work reads before it writes.
+  return dryRun ? work() : db.transaction(work).immediate();
 }
