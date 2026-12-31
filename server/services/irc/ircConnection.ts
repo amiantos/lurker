@@ -1105,13 +1105,15 @@ export class IrcConnection {
     on('cap del', () => this.publishReactSupportIfChanged());
     on('sasl failed', (event) => this.onSaslFailed(event));
     on('registered', (event) => this.onRegistered(event));
-    c.on('close', () => this.onClose());
+    c.on('close', () => timeIrcEvent('close', this.network.user_id, () => this.onClose()));
     on('nick in use', (event) => this.onNickInUse(event));
     on('server options', () => this.onServerOptions());
     on('users online', (event) => this.onUsersOnline(event));
     on('users offline', (event) => this.onUsersOffline(event));
     on('pong', (event) => this.onPong(event));
-    c.on('socket close', (err: Record<string, unknown>) => this.onSocketClose(err));
+    c.on('socket close', (err: Record<string, unknown>) =>
+      timeIrcEvent('socket close', this.network.user_id, () => this.onSocketClose(err)),
+    );
     on('connecting', () => this.onConnecting());
     on('ping timeout', () => this.onPingTimeout());
     on('socket connected', () => this.onSocketConnected());

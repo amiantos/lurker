@@ -14,7 +14,7 @@ let timer: ReturnType<typeof setInterval> | null = null;
 export function sweepExpiredIgnores(): void {
   let affected: { userId: number; networkId: number | null }[];
   try {
-    affected = timeSyncWork('ignore sweep', () => ignoreRulesService.sweepExpired());
+    affected = ignoreRulesService.sweepExpired();
   } catch (e) {
     console.warn('[ignore] expiry sweep failed:', (e as Error)?.message || e);
     return;
@@ -38,7 +38,7 @@ export function sweepExpiredIgnores(): void {
 
 export function startIgnoreSweeper(): void {
   if (timer) return;
-  timer = setInterval(sweepExpiredIgnores, SWEEP_INTERVAL_MS);
+  timer = setInterval(() => timeSyncWork('ignore sweep', sweepExpiredIgnores), SWEEP_INTERVAL_MS);
   timer.unref();
 }
 

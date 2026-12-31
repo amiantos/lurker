@@ -102,10 +102,14 @@ function pacedBatchRows(opts: RetentionSweepOptions): number {
 
 function measure<T>(run: () => T): { value: T; ms: number } {
   const started = performance.now();
-  const value = run();
-  const ms = performance.now() - started;
-  noteSyncWork('retention sweep', ms);
-  return { value, ms };
+  try {
+    const value = run();
+    return { value, ms: performance.now() - started };
+  } finally {
+    // In a finally: a statement that waits out the lock budget and throws is
+    // the longest stall of all.
+    noteSyncWork('retention sweep', performance.now() - started);
+  }
 }
 
 /**
