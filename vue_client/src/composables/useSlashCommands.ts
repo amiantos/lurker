@@ -119,7 +119,8 @@ import { useWhoisStore } from '../stores/whois.js';
 import { useChanlistStore } from '../stores/chanlist.js';
 import { useChannelListModal } from './useChannelListModal.js';
 import { useChannelModal } from './useChannelModal.js';
-import { socketSend, socketSendWithAck, type AckResult } from './useSocket.js';
+import { socketSend, socketSendWithAck, flushOutbox, type AckResult } from './useSocket.js';
+import { isChatLine } from '../lib/outbox.js';
 import type { MarkupLevel } from '../../../shared/formatMarkup.js';
 import { parseAwayFlag } from '../utils/awayFlag.js';
 import { reactionFromInput } from '../utils/emojiShortcodes.js';
@@ -554,7 +555,28 @@ export function useSlashCommands(host: SlashCommandHost) {
   // Runs an alias's commands from `from`. A `/wait` hands the rest to a timer.
   // Returns the index of the command whose send failed, which ends the run, or -1.
   // `typed` is the alias line as typed, to fill in again after a wait.
+  // An alias run stops at the first command the socket refuses, and its typed
+  // line stays in the composer to be run again. A chat line held for a socket
+  // that is down would go out later all the same, and again on that second
+  // run, so inside a run nothing is held.
+  let aliasRunning = 0;
   function runAliasLines(
+    name: string,
+    typed: string,
+    lines: string[],
+    from: number,
+    networkId: number | null,
+    target: string,
+  ): number {
+    aliasRunning += 1;
+    try {
+      return runAliasLinesNow(name, typed, lines, from, networkId, target);
+    } finally {
+      aliasRunning -= 1;
+    }
+  }
+
+  function runAliasLinesNow(
     name: string,
     typed: string,
     lines: string[],
@@ -668,7 +690,17 @@ export function useSlashCommands(host: SlashCommandHost) {
     body: string,
     origin?: CommandOrigin,
   ): boolean {
-    const pending = socketSendWithAck(payload);
+    // A chat line for a network that is down is neither sent nor held.
+    if (
+      isChatLine(payload) &&
+      !networks.takesChat(payload.networkId as number | null, String(payload.target ?? ''))
+    ) {
+      toastSendFailure('not-connected', body);
+      return false;
+    }
+    const pending = aliasRunning
+      ? socketSendWithAck(payload, { hold: false })
+      : socketSendWithAck(payload);
     if (!pending) {
       toastSendFailure('disconnected', body);
       return false;
@@ -676,7 +708,7 @@ export function useSlashCommands(host: SlashCommandHost) {
     // 'notice' is not counted: it puts nothing in the buffer the command was run from.
     if (payload.type === 'send' || payload.type === 'action') chatMessagesSent += 1;
     const settled = pending.then((result) => {
-      if (!result.ok) toastSendFailure(result.error ?? 'unknown', body);
+      if (!result.ok && !result.quiet) toastSendFailure(result.error ?? 'unknown', body);
       return result;
     });
     if (origin) {
@@ -2288,17 +2320,40 @@ export function useSlashCommands(host: SlashCommandHost) {
   function cmdFlushq(line: string, networkId: number, target: string): boolean {
     // HexChat's name for it (#1322). The server marks each dropped message not
     // sent in its own buffer; this line is the count, or that nothing was waiting.
-    const pending = socketSendWithAck({ type: 'flush-send-queue', networkId });
-    if (!pending) {
-      toastSendFailure('disconnected', line);
-      return false;
+    // The count is left out when every dropped message is marked in this
+    // buffer: it would say the same thing under them.
+    //
+    // First the lines this tab holds for a socket that is down, which the
+    // server never saw. They are marked the way the server marks its own.
+    // Read before the flush, which empties it.
+    const queued = networks.states[networkId]?.sendPending ?? [];
+    const unsent = flushOutbox(networkId);
+    const here = buffers.findByTarget(networkId, target);
+    const marked = [...queued, ...unsent];
+    const markedHere = marked.filter((m) => {
+      const own = buffers.findByTarget(networkId, m.target);
+      return !own || own === here;
+    });
+    for (const held of unsent) {
+      // A line to a nick with no buffer yet is marked here, or it is marked nowhere.
+      const own = !!buffers.findByTarget(networkId, held.target);
+      const said = own ? held.text : `${held.target}: ${held.text}`;
+      buffers.pushMessage({
+        networkId,
+        target: own ? held.target : target,
+        type: 'error',
+        // One that was on a socket lost before its ack may be with the server,
+        // which a /flushq made with the socket down cannot reach.
+        text: held.mayHaveGone
+          ? `not sent again, it may already have gone (send queue cleared): ${said}`
+          : `not sent (send queue cleared): ${said}`,
+        time: new Date().toISOString(),
+      });
     }
-    void pending.then((result) => {
-      if (!result.ok) {
-        toastSendFailure(result.error ?? 'unknown', line);
-        return;
-      }
-      const dropped = (result.data as { dropped?: number } | undefined)?.dropped ?? 0;
+    const report = (dropped: number) => {
+      // More dropped than this buffer shows: one is marked somewhere else.
+      const allHere = markedHere.length === marked.length && dropped <= markedHere.length;
+      if (dropped > 0 && here && allHere) return;
       localInfo(
         networkId,
         target,
@@ -2306,6 +2361,23 @@ export function useSlashCommands(host: SlashCommandHost) {
           ? 'nothing of yours is waiting to be sent'
           : `dropped ${dropped} waiting ${dropped === 1 ? 'message' : 'messages'}`,
       );
+    };
+    const pending = socketSendWithAck({ type: 'flush-send-queue', networkId });
+    if (!pending) {
+      // The socket is down, so the server's queue cannot be asked.
+      if (unsent.length) report(unsent.length);
+      else toastSendFailure('disconnected', line);
+      return unsent.length > 0;
+    }
+    void pending.then((result) => {
+      if (!result.ok) {
+        if (unsent.length) report(unsent.length);
+        toastSendFailure(result.error ?? 'unknown', line);
+        return;
+      }
+      const dropped =
+        ((result.data as { dropped?: number } | undefined)?.dropped ?? 0) + unsent.length;
+      report(dropped);
     });
     return true;
   }

@@ -200,6 +200,7 @@ import {
   extractExtras,
   buildUserhost,
 } from './events.js';
+import { currentSendKey } from './sendKey.js';
 import {
   SEND_REJECTION_ATTRIBUTION_MS,
   TYPING_MIN_GAP_MS,
@@ -6087,7 +6088,9 @@ export class IrcConnection {
   }
 
   // A user's message entering the send queue (#1326). Still unsent at `wrote()`,
-  // it is announced as `send-pending`; one that goes at once never is.
+  // it is announced as `send-pending`; one that goes at once never is, unless
+  // it was sent under a key: its client shows it from the keypress and waits
+  // on the end of this to know its row has landed.
   // With no `row` the server's echo is the row: the wait ends as that echo is
   // published (settlePendingEcho), or after PENDING_ECHO_WAIT_MS.
   // The frames go to the server buffer and name the message's buffer inside:
@@ -6106,6 +6109,23 @@ export class IrcConnection {
     target = this.statusTarget(target)?.channel ?? target;
     let state: 'writing' | 'waiting' | 'over' = 'writing';
     let id = '';
+    const key = currentSendKey();
+    const announce = () => {
+      state = 'waiting';
+      id = `${Date.now().toString(36)}-${++this.pendingSendSeq}`;
+      const pending: PendingSend = {
+        id,
+        target,
+        kind,
+        text,
+        at: new Date().toISOString(),
+        ...(key ? { key } : {}),
+      };
+      this.pendingSends.set(id, pending);
+      if (sentTo) this.pendingSentTo.set(id, sentTo);
+      this.publish({ type: 'send-pending', target: this.serverTarget(), pending });
+    };
+    if (key && !this.disposed) announce();
     const end = (sent: boolean) => {
       if (state === 'over') return;
       const waited = state === 'waiting';
@@ -6128,12 +6148,7 @@ export class IrcConnection {
     return {
       wrote: () => {
         if (state !== 'writing' || this.disposed) return;
-        state = 'waiting';
-        id = `${Date.now().toString(36)}-${++this.pendingSendSeq}`;
-        const pending: PendingSend = { id, target, kind, text, at: new Date().toISOString() };
-        this.pendingSends.set(id, pending);
-        if (sentTo) this.pendingSentTo.set(id, sentTo);
-        this.publish({ type: 'send-pending', target: this.serverTarget(), pending });
+        announce();
       },
       sent: () => end(true),
       dropped: () => end(false),
@@ -6176,7 +6191,10 @@ export class IrcConnection {
   }
 
   // Ends the wait of the oldest pending send with this text to this buffer.
-  // A server that rewrote the text leaves it to the timer.
+  // Failing that, of the oldest keyed one of its kind to this buffer: a server
+  // that rewrote the text (colours stripped under +c) still echoes in order,
+  // and every keyed line is pending, so one left to the timer would sit under
+  // its own echo on each such line. An unkeyed one is left to the timer.
   private settlePendingEcho(event: IrcEvent): void {
     const kind = event.type === 'message' ? 'privmsg' : event.type;
     const target = typeof event.target === 'string' ? event.target : '';
@@ -6185,15 +6203,20 @@ export class IrcConnection {
     const echoSentTo = event.sentTo as { target: string; text: string } | undefined;
     const sentFolded = foldTargetFor(this.network.id, echoSentTo?.target ?? target);
     const sentText = echoSentTo?.text ?? event.text;
+    let rewritten: string | undefined;
     for (const id of this.pendingEchoTimers.keys()) {
       const pending = this.pendingSends.get(id);
       if (!pending || pending.kind !== kind) continue;
       const sent = this.pendingSentTo.get(id) ?? pending;
-      if (sent.text !== sentText) continue;
       if (foldTargetFor(this.network.id, sent.target) !== sentFolded) continue;
+      if (sent.text !== sentText) {
+        if (pending.key) rewritten ??= id;
+        continue;
+      }
       this.endPending(id, true);
       return;
     }
+    if (rewritten) this.endPending(rewritten, true);
   }
 
   // 005 SAFERATE / soju.im/SAFERATE: the server never disconnects for flooding

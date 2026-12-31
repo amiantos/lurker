@@ -35,6 +35,10 @@ export interface ChatMessage {
   self?: boolean;
   // Held in the send queue, not yet sent (#1326).
   pending?: boolean;
+  // A line still in this tab's outbox (lib/outbox.ts), by its id there.
+  outboxId?: string;
+  // Why the server would not take it. The row stays until sent again or dropped.
+  notSent?: string;
   alt?: boolean;
   matched?: unknown;
   newNick?: string;

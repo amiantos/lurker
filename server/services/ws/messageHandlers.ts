@@ -22,27 +22,43 @@ import {
   withBufferId,
 } from './wsHub.js';
 import { rejectField } from './replies.js';
+import { noteSent, wasSent } from './sentClientIds.js';
+import { sendKeyOf, withSendKey } from '../irc/sendKey.js';
+
+// A chat line sent again under an idempotency key already taken: the client
+// lost its socket before the ack (sentClientIds.ts). Answered as it was, and
+// not sent.
+function answerRepeat(ws: LurkerWebSocket, userId: number, msg: WsPayload): boolean {
+  if (!wasSent(userId, msg.idempotencyKey)) return false;
+  send(ws, { kind: 'send-result', clientId: msg.clientId, ok: true });
+  return true;
+}
 
 export function onSend(ws: LurkerWebSocket, user: User, msg: WsPayload): void {
   const userId = user.id;
   const verbName = msg.type === 'send' ? 'send_message' : 'send_action';
+  if (answerRepeat(ws, userId, msg)) return;
   let result: { ok: boolean; error?: string };
   try {
-    result = callVerb(
-      verbName,
-      { userId, scope: 'read-write', transport: 'ws' },
-      {
-        networkId: msg.networkId,
-        target: msg.target,
-        text: msg.text,
-        // IRCv3 reply (#993): the id of the line this answers.
-        ...(Number.isInteger(msg.replyTo) ? { replyTo: msg.replyTo } : {}),
-        ...markupOf(msg.markup),
-      },
+    result = withSendKey(sendKeyOf(msg.idempotencyKey), () =>
+      callVerb(
+        verbName,
+        { userId, scope: 'read-write', transport: 'ws' },
+        {
+          networkId: msg.networkId,
+          target: msg.target,
+          text: msg.text,
+          // IRCv3 reply (#993): the id of the line this answers.
+          ...(Number.isInteger(msg.replyTo) ? { replyTo: msg.replyTo } : {}),
+          ...markupOf(msg.markup),
+        },
+      ),
     ) as { ok: boolean; error?: string };
   } catch (err) {
     result = { ok: false, error: (err as NodeJS.ErrnoException).code || 'error' };
   }
+  // Only a line that was taken: a refusal is the client's to try again.
+  if (result.ok) noteSent(userId, msg.idempotencyKey);
   if (msg.clientId) {
     send(ws, {
       kind: 'send-result',
@@ -57,21 +73,26 @@ export function onNotice(ws: LurkerWebSocket, user: User, msg: WsPayload): void 
   const userId = user.id;
   // A notice has no optimistic bubble; the ACK is what lets a failure
   // surface as a toast.
+  if (answerRepeat(ws, userId, msg)) return;
   let result: { ok: boolean; error?: string };
   try {
-    result = callVerb(
-      'send_notice',
-      { userId, scope: 'read-write', transport: 'ws' },
-      {
-        networkId: msg.networkId,
-        target: msg.target,
-        text: msg.text,
-        ...markupOf(msg.markup),
-      },
+    result = withSendKey(sendKeyOf(msg.idempotencyKey), () =>
+      callVerb(
+        'send_notice',
+        { userId, scope: 'read-write', transport: 'ws' },
+        {
+          networkId: msg.networkId,
+          target: msg.target,
+          text: msg.text,
+          ...markupOf(msg.markup),
+        },
+      ),
     ) as { ok: boolean; error?: string };
   } catch (err) {
     result = { ok: false, error: (err as NodeJS.ErrnoException).code || 'error' };
   }
+  // Only a line that was taken: a refusal is the client's to try again.
+  if (result.ok) noteSent(userId, msg.idempotencyKey);
   if (msg.clientId) {
     send(ws, {
       kind: 'send-result',

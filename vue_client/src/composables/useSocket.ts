@@ -43,7 +43,15 @@ import { useDataExportStore } from '../stores/dataExport.js';
 import { useDccStore } from '../stores/dcc.js';
 import { useUploadsStore } from '../stores/uploads.js';
 import { makeClientId } from '../utils/clientId.js';
+import {
+  createOutbox,
+  isChatLine,
+  notSentCaption,
+  outboxHeld,
+  type HeldLine,
+} from '../lib/outbox.js';
 import { useToastsStore } from '../stores/toasts.js';
+import { statusmsgChannel } from '../utils/memberPrefix.js';
 
 // Live DCC-chat offer toasts, keyed by network + peer.
 const dccOfferToasts = new Map<string, number>();
@@ -82,6 +90,8 @@ export interface AckResult {
   error?: string;
   // The reply of a request-shaped message. Absent on a plain send's ACK.
   data?: unknown;
+  // A chat line whose buffer shows what became of it (lib/outbox.ts).
+  quiet?: boolean;
 }
 
 export interface SocketAPI {
@@ -206,6 +216,10 @@ const HEARTBEAT_MS = 15_000;
 // that a request's probe would not.
 const HEARTBEAT_PROBE_TIMEOUT_MS = 20_000;
 let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+// Pings sent and pongs had on the current socket. A line whose ack is late
+// waits for the pong to a ping sent after it (lib/outbox.ts).
+let pingsOut = 0;
+let pongsIn = 0;
 
 function stopHeartbeat(): void {
   if (heartbeatTimer) {
@@ -289,6 +303,8 @@ function retireSocket(closeSocket = true): { lostInBackground: boolean; livedMs:
     livenessProbeTimer = null;
   }
   pendingProbe = null;
+  // Chat lines are held for the next socket; every other request fails.
+  outbox.socketLost();
   failAllPendingAcks('disconnected');
   // In-flight history responses died with the socket; this unwedges the
   // per-buffer loadingHistory guards.
@@ -305,6 +321,7 @@ function retireSocket(closeSocket = true): { lostInBackground: boolean; livedMs:
 function abandonDeadSocket(): void {
   const loss = retireSocket();
   if (useAuthStore().user) scheduleReconnect(loss);
+  else outbox.dropAll('disconnected');
 }
 
 type SocketLoss = { lostInBackground: boolean; livedMs: number };
@@ -457,6 +474,8 @@ function applyEvent(event: any): boolean {
       break;
     case 'send-pending':
       networks.applySendPending(event);
+      // One of this tab's own, which the server shows from here on.
+      outbox.taken(event.pending?.key);
       break;
     case 'send-pending-done':
       networks.applySendPendingDone(event);
@@ -974,8 +993,12 @@ function handleMessage(raw: string): void {
 }
 
 function dispatchFrame(payload: any): void {
+  if (payload.kind === 'pong') pongsIn += 1;
   if (payload.kind === 'snapshot') {
     applySnapshot(payload.networks, payload.globalIgnores || []);
+    // Held lines go now and not on 'open': until this, the networks' states
+    // are the last socket's, and a server just restarted has none connected.
+    outbox.socketReady();
     // Learns how an export that was building when the socket dropped ended.
     void useDataExportStore().resync();
     // A disconnected device missed themes-changed frames. A server older than #1464 sends
@@ -1343,6 +1366,8 @@ function dispatchFrame(payload: any): void {
     return;
   }
   if (payload.kind === 'send-result') {
+    const result = { ok: !!payload.ok, error: payload.error, data: payload.data };
+    if (outbox.handleAck(payload.clientId, result)) return;
     const resolver = pendingAcks.get(payload.clientId);
     if (resolver) resolver({ ok: !!payload.ok, error: payload.error, data: payload.data });
     return;
@@ -1379,6 +1404,8 @@ function open() {
   )
     return;
   socket = new WebSocket(wsUrl());
+  pingsOut = 0;
+  pongsIn = 0;
   socketListeners = new AbortController();
   const opts = { signal: socketListeners.signal };
   const attempt = socket;
@@ -1436,6 +1463,8 @@ function open() {
     (ev) => {
       if (pendingProbe) pendingProbe.answered = true;
       handleMessage(ev.data);
+      // A network that just came up may have lines waiting on it.
+      outbox.kick();
     },
     opts,
   );
@@ -1451,6 +1480,7 @@ function open() {
       // resetSession() can't be imported here without a cycle.
       if (ev.code === WS_CLOSE_SESSION_REVOKED) {
         auth.user = null;
+        outbox.dropAll('disconnected');
         // The recovering tab is left alone: the server closes sockets before
         // minting the new session, so navigating would cancel the in-flight
         // redemption and lose its Set-Cookie with the single-use link spent.
@@ -1458,6 +1488,7 @@ function open() {
         return;
       }
       if (auth.user) scheduleReconnect(loss);
+      else outbox.dropAll('disconnected');
     },
     opts,
   );
@@ -1485,13 +1516,86 @@ function failAllPendingAcks(error: string): void {
   for (const resolver of entries) resolver({ ok: false, error });
 }
 
+// Chat lines the server has not answered for (lib/outbox.ts): held while the
+// socket is down or was lost before the ack, and sent again on the next one.
+const outbox = createOutbox(
+  {
+    send(wire) {
+      if (!socket || socket.readyState !== WebSocket.OPEN) return false;
+      try {
+        socket.send(JSON.stringify(wire));
+      } catch (_) {
+        return false;
+      }
+      // The ack may wait on the IRC server; a ping's reply waits on nothing.
+      probeSocket(false);
+      return true;
+    },
+    ping() {
+      if (!sendPing()) return null;
+      armLivenessProbe();
+      return pingsOut;
+    },
+    pongs: () => pongsIn,
+    network(networkId) {
+      const networks = useNetworksStore();
+      if (!networks.states[networkId]) return 'gone';
+      // The target's own exception (a DCC chat) is the outbox's to make.
+      return networks.takesChat(networkId, '') ? 'up' : 'down';
+    },
+    hasRow: (networkId, target) =>
+      !!useBuffersStore().findByTarget(networkId, outboxRowTarget(networkId, target)),
+    rowTarget: outboxRowTarget,
+    // The row says so where it can be seen: the buffer on screen, at its tail.
+    failed(networkId, target, text, error) {
+      const buffer = useBuffersStore().findByTarget(networkId, outboxRowTarget(networkId, target));
+      if (buffer && !buffer.detached && useNetworksStore().activeKey === buffer.key) return;
+      useToastsStore().push({
+        title: `${notSentCaption(error)} (${target})`,
+        body: text,
+        kind: 'error',
+        ttlMs: 8000,
+      });
+    },
+  },
+  outboxHeld,
+);
+
+// A line to `@#chan` is the channel's (STATUSMSG, #1408).
+function outboxRowTarget(networkId: number, target: string): string {
+  const symbols = useNetworksStore().states[networkId]?.modeSpec?.statusmsg ?? '';
+  return statusmsgChannel(target, symbols) ?? target;
+}
+
+// A failed line, sent again.
+export function retryOutboxLine(id: string): void {
+  outbox.retry(id);
+}
+
+// One line dropped by the user, which is returned.
+export function discardOutboxLine(id: string): HeldLine | null {
+  return outbox.discard(id);
+}
+
+// /flushq: drops a network's held lines and returns them.
+export function flushOutbox(networkId: number): HeldLine[] {
+  return outbox.flush(networkId);
+}
+
 // Returns null synchronously if the socket isn't open, so the caller can tell
 // nothing was sent. Otherwise resolves on the server ACK, a socket close or
 // the timeout. `timeoutMs` is for replies that wait on the IRC server.
+//
+// A chat line is never refused while signed in: with the socket down it is
+// held, and its promise settles when the line has gone or been dropped.
+// `hold: false` is for a caller that cannot have part of its work held.
 export function socketSendWithAck(
   payload: Record<string, unknown>,
-  { timeoutMs = ACK_TIMEOUT_MS }: { timeoutMs?: number } = {},
+  { timeoutMs = ACK_TIMEOUT_MS, hold = true }: { timeoutMs?: number; hold?: boolean } = {},
 ): Promise<AckResult> | null {
+  if (hold && isChatLine(payload) && useAuthStore().user) {
+    return outbox.submit(payload, timeoutMs);
+  }
   if (!socket || socket.readyState !== WebSocket.OPEN) return null;
   const clientId = makeClientId();
   const wire = { ...payload, clientId };
@@ -1571,6 +1675,7 @@ export function resetSocket(): void {
   socketReturnedAt = null;
   lastLossInBackground = false;
   setSeenEventCursor(0);
+  outbox.dropAll('disconnected');
   failAllPendingAcks('disconnected');
 }
 
@@ -1581,7 +1686,13 @@ function probeSocket(fresh = true, windowMs = LIVENESS_PROBE_TIMEOUT_MS): void {
   // No second ping while one is out: any frame answers it, and a burst of
   // requests would spend the server's flood allowance twice as fast.
   if (!fresh && probeUnanswered()) armLivenessProbe(false, windowMs);
-  else if (send({ type: 'ping' })) armLivenessProbe(fresh, windowMs);
+  else if (sendPing()) armLivenessProbe(fresh, windowMs);
+}
+
+function sendPing(): boolean {
+  if (!send({ type: 'ping' })) return false;
+  pingsOut += 1;
+  return true;
 }
 
 function refreshSnapshot() {
@@ -1654,6 +1765,14 @@ function wireVisibility() {
     reconnectNow();
   });
   if (typeof window !== 'undefined') {
+    // Lines held for a socket that is down exist only in this page. The
+    // browser asks before a reload or a close loses them.
+    window.addEventListener('beforeunload', (ev) => {
+      if (outboxHeld.value.length === 0) return;
+      ev.preventDefault();
+      // Chrome asks only when this is set.
+      ev.returnValue = '';
+    });
     window.addEventListener('online', () => {
       if (pageHidden()) return;
       // A socket opened on the network just left still claims OPEN (#1801). A

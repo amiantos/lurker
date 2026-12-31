@@ -2563,18 +2563,27 @@ async function submit() {
       // The line comes back only when none of it went out: a half-delivered
       // alias, typed again, would say the delivered half twice.
       const whole = acks.every((ack) => !ack.origin.partial);
-      if (whole && results.every((result) => !result.ok)) {
+      // A line its buffer answers for is not handed back.
+      const quiet = results.some((result) => result.quiet);
+      if (whole && !quiet && results.every((result) => !result.ok)) {
         const { origin } = acks[0];
         restoreFailedSend(origin.networkId, origin.target, origin.line);
       }
       acks.forEach((ack, i) => {
-        if (!results[i].ok) giveBackReply(ack.origin.reply ?? null);
+        // A row that can be sent again still carries its reply.
+        if (!results[i].ok && !results[i].quiet) giveBackReply(ack.origin.reply ?? null);
       });
     }
     return;
   }
 
   if (!sendable.value) return;
+  // A line for a network that is down is neither sent nor held: it stays in
+  // the input.
+  if (!networks.takesChat(networkId, target)) {
+    toastSendFailure('not-connected', raw);
+    return;
+  }
 
   // The typed text goes as it is, with `markup`: the server rewrites
   // `||spoiler||`, and typed formatting where input.auto_format reads it, into
@@ -2603,7 +2612,8 @@ async function submit() {
   clearInactivityTimer();
   commitInput(raw, networkId, target, { isChatMessage: true, reply: taken?.reply ?? null });
   const result = await pending;
-  if (!result.ok) {
+  // A failed or dropped line its buffer shows is not handed back.
+  if (!result.ok && !result.quiet) {
     toastSendFailure(result.error ?? 'unknown', raw);
     restoreFailedSend(networkId, target, raw);
     giveBackReply(taken);

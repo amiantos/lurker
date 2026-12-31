@@ -174,6 +174,21 @@ describe('composing a reply', () => {
     expect(useRepliesStore().forKey(KEY)).toMatchObject(REPLY);
   });
 
+  // The failed row can be sent again, and carries the reply when it is.
+  for (const typed of ['alice: noon', '/me checks the clock']) {
+    it(`keeps the reply with a refused line that stays as a row: ${typed}`, async () => {
+      seed();
+      useRepliesStore().start(KEY, REPLY);
+      vi.mocked(socketSendWithAck).mockReturnValueOnce(
+        Promise.resolve({ ok: false, error: 'not-connected', quiet: true }),
+      );
+      const el = await composer();
+      await type(el, typed);
+      await press(el, 'Enter');
+      expect(useRepliesStore().forKey(KEY)).toBeNull();
+    });
+  }
+
   it('drops the reply on Escape, and the address its Reply put in', async () => {
     seed();
     const el = await reply(await composer());

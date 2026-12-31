@@ -11,11 +11,15 @@ import MessageList from './MessageList.vue';
 import { useNetworksStore } from '../../stores/networks.js';
 import { useBuffersStore } from '../../stores/buffers.js';
 import { announced } from '../../test-utils/announceBuffers.js';
+import { outboxHeld, type HeldLine } from '../../lib/outbox.js';
+import { discardOutboxLine, retryOutboxLine } from '../../composables/useSocket.js';
 
 vi.mock('../../composables/useSocket.js', () => ({
   socketSend: vi.fn<() => boolean>(() => true),
   socketSendWithAck: vi.fn<() => null>(() => null),
   onSocketOpen: vi.fn<() => () => void>(() => () => {}),
+  retryOutboxLine: vi.fn<(id: string) => void>(),
+  discardOutboxLine: vi.fn<(id: string) => null>(() => null),
 }));
 
 let wrapper: VueWrapper | null = null;
@@ -78,6 +82,7 @@ describe('MessageList — a held message of ours', () => {
 
   beforeEach(() => {
     setActivePinia(createPinia());
+    outboxHeld.value = [];
   });
   afterEach(() => {
     wrapper?.unmount();
@@ -122,5 +127,87 @@ describe('MessageList — a held message of ours', () => {
     await w.vm.$nextTick();
     expect(pendingTexts(w)).toHaveLength(0);
     expect(w.find('[data-msg-id="11"]').text()).toContain('held one');
+  });
+});
+
+// A line this tab holds for a socket that is down draws as the same row.
+describe('MessageList — a line held for the socket', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    outboxHeld.value = [];
+  });
+  afterEach(() => {
+    wrapper?.unmount();
+    wrapper = null;
+    outboxHeld.value = [];
+  });
+
+  const unsent = (id: string, target: string, text: string, networkId = 1): HeldLine => ({
+    id,
+    networkId,
+    target,
+    kind: 'message',
+    text,
+    at: at(4),
+    mayHaveGone: false,
+  });
+
+  it('shows in its own buffer, after a message the send queue holds, and goes when it is sent', async () => {
+    const { networks, w } = enter();
+    networks.applySendPending(held('a', '#chan', 'queued by the server'));
+    outboxHeld.value = [
+      unsent('x', '#CHAN', 'typed while down'),
+      unsent('y', '#other', 'elsewhere'),
+      unsent('z', '#chan', 'another network', 2),
+    ];
+    await w.vm.$nextTick();
+    expect(pendingTexts(w)).toHaveLength(2);
+    expect(pendingTexts(w)[0]).toContain('queued by the server');
+    expect(pendingTexts(w)[1]).toContain('typed while down');
+    outboxHeld.value = [];
+    await w.vm.$nextTick();
+    expect(pendingTexts(w)).toHaveLength(1);
+  });
+
+  it('a line the server would not take is not dimmed, says so, and can be sent again or dropped', async () => {
+    const { w } = enter();
+    outboxHeld.value = [{ ...unsent('x', '#chan', 'refused'), failed: 'not-connected' }];
+    await w.vm.$nextTick();
+    expect(pendingTexts(w)).toHaveLength(0);
+    const note = w.find('.not-sent');
+    expect(note.text()).toContain('Not sent: network offline');
+    const [retry, discard] = note.findAll('button');
+    await retry!.trigger('click');
+    expect(retryOutboxLine).toHaveBeenCalledWith('x');
+    await discard!.trigger('click');
+    expect(discardOutboxLine).toHaveBeenCalledWith('x');
+  });
+
+  it('is not shown twice while the server still shows the same line', async () => {
+    const { networks, w } = enter();
+    networks.applySendPending({
+      networkId: 1,
+      target: ':server:',
+      pending: { id: 'a', target: '#chan', kind: 'privmsg', text: 'as sent', key: 'key-1' },
+    });
+    outboxHeld.value = [unsent('key-1', '#chan', 'as typed')];
+    await w.vm.$nextTick();
+    expect(pendingTexts(w)).toHaveLength(1);
+    expect(pendingTexts(w)[0]).toContain('as sent');
+  });
+
+  it('a line that is only waiting has no buttons', async () => {
+    const { w } = enter();
+    outboxHeld.value = [unsent('x', '#chan', 'waiting')];
+    await w.vm.$nextTick();
+    expect(w.find('.not-sent').exists()).toBe(false);
+  });
+
+  it('shows with nothing in the send queue', async () => {
+    const { w } = enter();
+    outboxHeld.value = [unsent('x', '#chan', 'typed while down')];
+    await w.vm.$nextTick();
+    expect(pendingTexts(w)).toHaveLength(1);
+    expect(w.find('.line.pending').classes()).toContain('self');
   });
 });

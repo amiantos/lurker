@@ -66,7 +66,11 @@ A tour of the Lurker window and how messages are organized.
   where your cursor is, and Escape closes it. **Show emoji button**, in the
   input settings, puts a button for the picker in the status bar.
 - Saved messages and user notes.
-- **Dimmed messages** at the foot of a buffer: yours, still to send. Lurker
+- **Dimmed messages** at the foot of a buffer: yours, still to send. A message
+  shows dimmed from the moment you send it, and one typed while your browser
+  has lost its connection to Lurker goes when the connection is back. One
+  Lurker would not take stays, marked **Not sent**, with **Retry** and
+  **Discard**; right-click or tap a waiting one to discard it. Lurker also
   spaces out a long paste or a burst so the server doesn't drop the connection
   for flooding; each message turns solid as it goes, and one that never made
   it (the connection dropped first) is marked in its buffer. What

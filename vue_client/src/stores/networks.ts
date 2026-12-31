@@ -88,6 +88,8 @@ export interface PendingSend {
   text: string;
   /** ISO 8601. */
   at?: string;
+  /** The idempotency key it was sent under (2.10.0). */
+  key?: string;
 }
 
 export interface NetworkState {
@@ -201,6 +203,13 @@ export const useNetworksStore = defineStore('networks', {
   }),
   getters: {
     networkById: (state) => (id: number) => state.networks.find((n) => n.id === id) || null,
+    // Whether a chat line to this target can go out now. A network the server
+    // has given no state for is not one it has said is down. A DCC chat is its
+    // own connection and outlives the network's.
+    takesChat: (state) => (networkId: number | null | undefined, target: string) => {
+      const said = networkId == null ? undefined : state.states[networkId]?.state;
+      return typeof said !== 'string' || said === 'connected' || isDccChatTarget(target);
+    },
     isFolded: (state) => (id: number) =>
       state.heldCollapsed[id] ?? !!state.networks.find((n) => n.id === id)?.collapsed,
     // Highest rank first; the conventional q/a/o/h/v table until ISUPPORT has arrived.
@@ -576,6 +585,7 @@ export const useNetworksStore = defineStore('networks', {
             kind: pending.kind,
             text: String(pending.text ?? ''),
             at: pending.at,
+            ...(typeof pending.key === 'string' ? { key: pending.key } : {}),
           },
         ],
       };

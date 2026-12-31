@@ -8,6 +8,7 @@ import '../test-utils/isolateDb.js';
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest';
 import { IrcConnection } from './irc/ircConnection.js';
 import { PENDING_ECHO_WAIT_MS } from './irc/events.js';
+import { withSendKey } from './irc/sendKey.js';
 import { TYPING_FORGET_MS, TYPING_MIN_GAP_MS } from './irc/outbound.js';
 import { BURST_BUDGET_MS, EMPTY_HOLD_MS } from './irc/sendPacer.js';
 import type { ReplyClient } from './irc/replyRouter.js';
@@ -732,6 +733,80 @@ describe('a held message shows as pending (#1326)', () => {
     expect(types.indexOf('message')).toBeGreaterThan(types.indexOf('send-pending'));
     expect(types.indexOf('send-pending-done')).toBeGreaterThan(types.indexOf('message'));
     expect(pendingFrames(published).at(-1)).toMatchObject({ sent: true });
+    conn.dispose();
+  });
+
+  // The client shows a keyed line from the keypress, and the end of the wait
+  // is how it learns the row has landed.
+  it('announces a keyed message that goes at once, and ends the wait after its row', () => {
+    const conn = backlog({ flood_protection: 0 }).conn;
+    const published: Array<Record<string, unknown>> = [];
+    conn.publish = (event: Record<string, unknown>) => {
+      published.push(event);
+      return undefined;
+    };
+    withSendKey('key-1', () =>
+      conn.say('#c', 'now', null, { row: () => conn.publish(ownRow('#c', 'now')) }),
+    );
+    expect(published.map((e) => e.type)).toEqual(['send-pending', 'message', 'send-pending-done']);
+    expect(published[0]!.pending).toMatchObject({ target: '#c', text: 'now', key: 'key-1' });
+    expect(published[2]).toMatchObject({ sent: true });
+    conn.dispose();
+  });
+
+  it('holds a keyed message that went at once until its echo', () => {
+    const conn = backlog({ flood_protection: 0 }).conn;
+    const published: Array<Record<string, unknown>> = [];
+    const publish = conn.publish.bind(conn);
+    conn.publish = (event: Record<string, unknown>) => {
+      published.push(event);
+      return publish(event as never);
+    };
+    withSendKey('key-2', () => conn.say('#c', 'echoed'));
+    expect(pendingFrames(published).map((e) => e.type)).toEqual(['send-pending']);
+    echoed(conn, ownRow('#c', 'echoed'));
+    expect(pendingFrames(published).at(-1)).toMatchObject({
+      type: 'send-pending-done',
+      sent: true,
+    });
+    conn.dispose();
+  });
+
+  // Colours stripped under +c: the echo is the line, with other text.
+  it('ends a keyed wait on an echo the server rewrote, oldest first', () => {
+    const conn = backlog({ flood_protection: 0 }).conn;
+    const published: Array<Record<string, unknown>> = [];
+    const publish = conn.publish.bind(conn);
+    conn.publish = (event: Record<string, unknown>) => {
+      published.push(event);
+      return publish(event as never);
+    };
+    withSendKey('key-a', () => conn.say('#c', '\x02one\x02'));
+    withSendKey('key-b', () => conn.say('#c', 'two'));
+    const [one, two] = heldOf(published);
+    echoed(conn, ownRow('#d', 'one'));
+    echoed(conn, ownRow('#c', 'one', 'notice'));
+    expect(pendingFrames(published).filter((e) => e.type === 'send-pending-done')).toEqual([]);
+    echoed(conn, ownRow('#c', 'one'));
+    echoed(conn, ownRow('#c', 'two'));
+    expect(
+      pendingFrames(published)
+        .filter((e) => e.type === 'send-pending-done')
+        .map((e) => e.pendingId),
+    ).toEqual([one!.id, two!.id]);
+    conn.dispose();
+  });
+
+  it('keeps the key to the send it was given for', () => {
+    const conn = backlog({ flood_protection: 0 }).conn;
+    const published: Array<Record<string, unknown>> = [];
+    conn.publish = (event: Record<string, unknown>) => {
+      published.push(event);
+      return undefined;
+    };
+    withSendKey('key-3', () => conn.say('#c', 'one'));
+    conn.say('#c', 'two');
+    expect(heldOf(published).map((p) => p.text)).toEqual(['one']);
     conn.dispose();
   });
 
