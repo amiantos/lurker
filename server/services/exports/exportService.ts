@@ -148,11 +148,11 @@ function selectAll(
     .all(...params) as Record<string, unknown>[];
 }
 
-export function computeExportPreview(
+export async function computeExportPreview(
   db: Database,
   userId: number,
   { includeMessages = false } = {},
-): Record<string, number> {
+): Promise<Record<string, number>> {
   const counts: Record<string, number> = {};
   for (const [table, def] of Object.entries(EXPORT_TABLES)) {
     const d = def as ExportTableDefWithScope;
@@ -162,18 +162,53 @@ export function computeExportPreview(
       counts[table] = 0;
       continue;
     }
-    counts[table] = countRows(db, table, d.scope, userId, d.rowWhere);
+    counts[table] =
+      table === 'messages'
+        ? await countExportMessages(db, userId)
+        : countRows(db, table, d.scope, userId, d.rowWhere);
   }
   return counts;
 }
 
-export function countExportMessages(db: Database, userId: number): number {
-  return countRows(
-    db,
-    'messages',
-    (EXPORT_TABLES.messages as ExportTableDefWithScope).scope,
-    userId,
+// Rows per page of the message count, and per synchronous chunk between yields.
+const COUNT_PAGE = 50_000;
+
+/**
+ * Every message the export would write. Keyset pages with a yield between
+ * them, as the admin Storage pane counts (db/storageStats.ts): one COUNT(*)
+ * over a large account's history holds the event loop for seconds.
+ */
+export async function countExportMessages(
+  db: Database,
+  userId: number,
+  pageRows = COUNT_PAGE,
+): Promise<number> {
+  const networks = db.prepare('SELECT id FROM networks WHERE user_id = ?').all(userId) as Array<{
+    id: number;
+  }>;
+  // Counted in SQL: a page of ids read into JavaScript costs several times the
+  // count itself.
+  const page = db.prepare(
+    `SELECT COUNT(*) AS n, MAX(id) AS last FROM (
+       SELECT id FROM messages WHERE network_id = ? AND id > ? ORDER BY id ASC LIMIT ?
+     )`,
   );
+  let total = 0;
+  for (const { id: networkId } of networks) {
+    let afterId = 0;
+    for (;;) {
+      const { n, last } = page.get(networkId, afterId, pageRows) as {
+        n: number;
+        last: number | null;
+      };
+      total += n;
+      if (n < pageRows || last === null) break;
+      afterId = last;
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+  return total;
 }
 
 function getSchemaVersion(db: Database): number {
@@ -252,7 +287,7 @@ export async function buildExportZip(
   if (includeMessages) {
     sections.push('messages');
     // The manifest needs the count before the stream drains.
-    const total = countExportMessages(db, userId);
+    const total = await countExportMessages(db, userId);
     counts.messages = total;
     const messagesStream = Readable.from(
       messagesNdjsonGenerator(db, userId, total, onProgress, messagePageSize),

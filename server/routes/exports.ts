@@ -40,10 +40,10 @@ function parseBool(v: unknown): boolean {
   return v === true || s === '1' || s === 'true';
 }
 
-router.get('/preview', (req: Request, res: Response, next: NextFunction) => {
+router.get('/preview', async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const settingsOnly = computeExportPreview(db, req.user!.id, { includeMessages: false });
-    const withMessages = computeExportPreview(db, req.user!.id, { includeMessages: true });
+    const settingsOnly = await computeExportPreview(db, req.user!.id, { includeMessages: false });
+    const withMessages = await computeExportPreview(db, req.user!.id, { includeMessages: true });
     res.json({
       settingsOnly,
       withMessages,

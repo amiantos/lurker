@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -46,6 +46,7 @@ let insertUpload: typeof import('../../db/uploadHistory.js').insertUpload;
 let buildExportZip: typeof import('./exportService.js').buildExportZip;
 let buildExportFilename: typeof import('./exportService.js').buildExportFilename;
 let computeExportPreview: typeof import('./exportService.js').computeExportPreview;
+let countExportMessages: typeof import('./exportService.js').countExportMessages;
 let EXPORT_FORMAT_VERSION: typeof import('../../db/exportSchema.js').EXPORT_FORMAT_VERSION;
 
 beforeAll(async () => {
@@ -62,7 +63,7 @@ beforeAll(async () => {
   ({ addRule } = await import('../../db/ignoredMasks.js'));
   ({ addBookmark } = await import('../../db/bookmarks.js'));
   ({ addReaction, removeReaction } = await import('../../db/reactions.js'));
-  ({ buildExportZip, buildExportFilename, computeExportPreview } =
+  ({ buildExportZip, buildExportFilename, computeExportPreview, countExportMessages } =
     await import('./exportService.js'));
   ({ EXPORT_FORMAT_VERSION } = await import('../../db/exportSchema.js'));
 });
@@ -295,11 +296,15 @@ describe('buildExportZip', () => {
       nick: string;
     }>;
     expect(exported.map((r) => r.nick)).toEqual(['bob']);
-    expect(computeExportPreview(db, alice.id, { includeMessages: true }).message_reactions).toBe(1);
-    expect(computeExportPreview(db, alice.id, { includeMessages: false }).message_reactions).toBe(
-      0,
-    );
-    expect(computeExportPreview(db, alice.id, { includeMessages: true }).message_reactions).toBe(1);
+    expect(
+      (await computeExportPreview(db, alice.id, { includeMessages: true })).message_reactions,
+    ).toBe(1);
+    expect(
+      (await computeExportPreview(db, alice.id, { includeMessages: false })).message_reactions,
+    ).toBe(0);
+    expect(
+      (await computeExportPreview(db, alice.id, { includeMessages: true })).message_reactions,
+    ).toBe(1);
   });
 
   it('writes data.json with networks, buffers, and other per-user rows', async () => {
@@ -539,19 +544,50 @@ describe('buildExportFilename', () => {
 });
 
 describe('computeExportPreview', () => {
-  it('returns 0 for messages section when includeMessages is false', () => {
+  it('returns 0 for messages section when includeMessages is false', async () => {
     const aliceRow = db.prepare(`SELECT id FROM users WHERE username = 'alice'`).get() as {
       id: number;
     };
-    const counts = computeExportPreview(db, aliceRow.id, { includeMessages: false });
+    const counts = await computeExportPreview(db, aliceRow.id, { includeMessages: false });
     expect(counts.messages).toBe(0);
     expect(counts.networks).toBeGreaterThan(0);
   });
-  it('returns real message counts when includeMessages is true', () => {
+  it('returns real message counts when includeMessages is true', async () => {
     const aliceRow = db.prepare(`SELECT id FROM users WHERE username = 'alice'`).get() as {
       id: number;
     };
-    const counts = computeExportPreview(db, aliceRow.id, { includeMessages: true });
+    const counts = await computeExportPreview(db, aliceRow.id, { includeMessages: true });
     expect(counts.messages).toBeGreaterThan(0);
+  });
+  // One row per page: the count crosses page ends and networks, with a yield
+  // between pages, and still agrees with a plain COUNT(*).
+  it('counts messages in pages, yielding between them', async () => {
+    const aliceRow = db.prepare(`SELECT id FROM users WHERE username = 'alice'`).get() as {
+      id: number;
+    };
+    const plain = (
+      db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM messages
+            WHERE network_id IN (SELECT id FROM networks WHERE user_id = ?)`,
+        )
+        .get(aliceRow.id) as { n: number }
+    ).n;
+    expect(plain).toBeGreaterThan(1);
+    let yields = 0;
+    const real = globalThis.setImmediate;
+    const spy = vi.spyOn(globalThis, 'setImmediate').mockImplementation(((
+      fn: () => void,
+      ...args: []
+    ) => {
+      yields++;
+      return real(fn, ...args);
+    }) as typeof setImmediate);
+    try {
+      expect(await countExportMessages(db, aliceRow.id, 1)).toBe(plain);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(yields).toBeGreaterThanOrEqual(plain);
   });
 });

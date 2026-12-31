@@ -13,12 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import db, { DATABASE_FILE } from '../../db/index.js';
 import { fanOutToUser } from '../ws/wsHub.js';
-import {
-  buildExportFilename,
-  buildExportZip,
-  countExportMessages,
-  type ExportProgressFn,
-} from './exportService.js';
+import { buildExportFilename, buildExportZip, type ExportProgressFn } from './exportService.js';
 import {
   buildLogFilename,
   buildLogZip,
@@ -173,8 +168,8 @@ export function startExport(
 
   ensureExportsDir();
   const job = createExportJob(userId, includeMessages);
-  const total = includeMessages ? countExportMessages(db, userId) : 0;
-  markRunning(job.id, total);
+  // The message count walks the account's history, so the build takes it, with yields.
+  markRunning(job.id, 0);
   const outPath = artifactPath(job.token);
   const filename = buildExportFilename(getUsername(userId), { includeMessages });
   emit(userId, job.id);
