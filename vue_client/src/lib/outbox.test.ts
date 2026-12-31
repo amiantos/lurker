@@ -30,6 +30,7 @@ function rig() {
     pongs: () => state.pongs,
     network: (networkId) => state.networks[networkId] ?? 'gone',
     hasRow: () => state.rows,
+    rowTarget: (_networkId, target) => target.replace(/^@(?=#)/, ''),
     failed: (_networkId, target, text, error) => state.told.push(`${target} ${text}: ${error}`),
   });
   const line = (text: string, networkId = 1): Wire => ({
@@ -320,10 +321,36 @@ describe('outbox', () => {
     void outbox.submit(line('b'), 8000);
     outbox.taken(sent[0]!.idempotencyKey);
     expect(heldTexts()).toEqual(['b']);
-    outbox.socketLost();
-    expect(heldTexts()).toEqual(['b']);
     outbox.taken('not one of ours');
     expect(heldTexts()).toEqual(['b']);
+  });
+
+  // The ack was lost with the socket: the line is held again, and one nobody
+  // can see can be neither dropped nor waited for.
+  it('a line the server announced is shown again once its socket is lost, and still goes', () => {
+    const { outbox, sent, state, line, heldTexts } = rig();
+    outbox.socketReady();
+    void outbox.submit(line('a'), 8000);
+    outbox.taken(sent[0]!.idempotencyKey);
+    outbox.socketLost();
+    expect(heldTexts()).toEqual(['a']);
+    state.networks[1] = 'down';
+    outbox.socketReady();
+    outbox.taken(sent[0]!.idempotencyKey);
+    expect(heldTexts()).toEqual([]);
+    expect(sent).toHaveLength(1);
+    state.networks[1] = 'up';
+    outbox.kick();
+    expect(sent).toHaveLength(2);
+  });
+
+  it('a line to a rank of a channel is shown in the channel', () => {
+    const { outbox, state } = rig();
+    state.open = false;
+    void outbox.submit({ type: 'send', networkId: 1, target: '@#chan', text: 'ops' }, 8000);
+    expect(outbox.held.value[0]!.target).toBe('#chan');
+    state.open = true;
+    outbox.socketReady();
   });
 
   it('a line announced and then refused shows again, as failed', () => {

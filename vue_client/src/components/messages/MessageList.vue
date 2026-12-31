@@ -987,10 +987,12 @@ const pendingRows = computed((): ChatMessage[] => {
   const nick = networks.states[networkId]?.nick ?? '';
   const rows: ChatMessage[] = [];
   const seen = new Set<string>();
+  const announced = new Set((queued ?? []).map((p) => p.key));
   const held: Array<PendingSend & { outboxId?: string; failed?: string }> = [
     ...(queued ?? []),
     ...unsent
-      .filter((line) => line.networkId === networkId)
+      // One the server still shows from before a socket was lost is not shown twice.
+      .filter((line) => line.networkId === networkId && !announced.has(line.id))
       .map((line) => ({
         ...line,
         kind: line.kind === 'message' ? ('privmsg' as const) : line.kind,

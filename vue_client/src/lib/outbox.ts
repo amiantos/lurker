@@ -93,6 +93,8 @@ export interface OutboxSocket {
   // Whether there is a buffer to show the line in. A line that fails with
   // none is handed back to its sender.
   hasRow(networkId: number, target: string): boolean;
+  // The buffer a line to `target` is shown in: `@#chan` is the channel's.
+  rowTarget(networkId: number, target: string): string;
   // A line failed and stays as a row, which may not be on screen.
   failed(networkId: number, target: string, text: string, error: string): void;
 }
@@ -127,7 +129,7 @@ export function createOutbox(
     const next = shown.map((entry): HeldLine => ({
       id: entry.clientId,
       networkId: Number(entry.wire.networkId),
-      target: String(entry.wire.target ?? ''),
+      target: socket.rowTarget(Number(entry.wire.networkId), String(entry.wire.target ?? '')),
       kind: KINDS[String(entry.wire.type)] ?? 'message',
       text: String(entry.wire.text ?? ''),
       at: entry.at,
@@ -268,6 +270,9 @@ export function createOutbox(
     // settle() replaces the array, so this one is safe to walk.
     for (const entry of entries) {
       stopTimer(entry);
+      // Its row was the server's, and what the next socket knows of that is
+      // not known yet: shown from here again, and able to be dropped.
+      if (entry.state !== 'failed') entry.taken = false;
       if (entry.state !== 'sent') continue;
       entry.state = 'held';
       entry.lost += 1;
@@ -286,7 +291,7 @@ export function createOutbox(
   // line whose buffer has since been closed has no row to send it again or
   // drop it from, and goes.
   function kick(): void {
-    if (!held.value.length) return;
+    if (!entries.length) return;
     const rowless = entries.filter(
       (entry) =>
         entry.state === 'failed' &&

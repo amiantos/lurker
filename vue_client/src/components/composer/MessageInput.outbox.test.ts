@@ -156,6 +156,13 @@ describe('the composer and the outbox', () => {
     expect(rowsOf('#mango')).toEqual(['motd: dropped 1 waiting message']);
   });
 
+  it('/flushq marks a line for a nick with no buffer where the command was run', async () => {
+    vi.mocked(flushOutbox).mockReturnValue([held('newnick', 'hello')]);
+    const el = await composer();
+    await submit(el, '/flushq');
+    expect(rowsOf('#mango')).toEqual(['error: not sent (send queue cleared): newnick: hello']);
+  });
+
   it('/flushq with nothing waiting still says so', async () => {
     vi.mocked(socketSendWithAck).mockReturnValue(
       Promise.resolve({ ok: true, data: { ok: true, dropped: 0 } }),

@@ -2330,17 +2330,23 @@ export function useSlashCommands(host: SlashCommandHost) {
     const unsent = flushOutbox(networkId);
     const here = buffers.findByTarget(networkId, target);
     const marked = [...queued, ...unsent];
-    const markedHere = marked.filter((m) => buffers.findByTarget(networkId, m.target) === here);
+    const markedHere = marked.filter((m) => {
+      const own = buffers.findByTarget(networkId, m.target);
+      return !own || own === here;
+    });
     for (const held of unsent) {
+      // A line to a nick with no buffer yet is marked here, or it is marked nowhere.
+      const own = !!buffers.findByTarget(networkId, held.target);
+      const said = own ? held.text : `${held.target}: ${held.text}`;
       buffers.pushMessage({
         networkId,
-        target: held.target,
+        target: own ? held.target : target,
         type: 'error',
         // One that was on a socket lost before its ack may be with the server,
         // which a /flushq made with the socket down cannot reach.
         text: held.mayHaveGone
-          ? `not sent again, it may already have gone (send queue cleared): ${held.text}`
-          : `not sent (send queue cleared): ${held.text}`,
+          ? `not sent again, it may already have gone (send queue cleared): ${said}`
+          : `not sent (send queue cleared): ${said}`,
         time: new Date().toISOString(),
       });
     }

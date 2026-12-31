@@ -183,6 +183,19 @@ describe('MessageList — a line held for the socket', () => {
     expect(discardOutboxLine).toHaveBeenCalledWith('x');
   });
 
+  it('is not shown twice while the server still shows the same line', async () => {
+    const { networks, w } = enter();
+    networks.applySendPending({
+      networkId: 1,
+      target: ':server:',
+      pending: { id: 'a', target: '#chan', kind: 'privmsg', text: 'as sent', key: 'key-1' },
+    });
+    outboxHeld.value = [unsent('key-1', '#chan', 'as typed')];
+    await w.vm.$nextTick();
+    expect(pendingTexts(w)).toHaveLength(1);
+    expect(pendingTexts(w)[0]).toContain('as sent');
+  });
+
   it('a line that is only waiting has no buttons', async () => {
     const { w } = enter();
     outboxHeld.value = [unsent('x', '#chan', 'waiting')];

@@ -51,6 +51,7 @@ import {
   type HeldLine,
 } from '../lib/outbox.js';
 import { useToastsStore } from '../stores/toasts.js';
+import { statusmsgChannel } from '../utils/memberPrefix.js';
 
 // Live DCC-chat offer toasts, keyed by network + peer.
 const dccOfferToasts = new Map<string, number>();
@@ -1542,10 +1543,12 @@ const outbox = createOutbox(
       // The target's own exception (a DCC chat) is the outbox's to make.
       return networks.takesChat(networkId, '') ? 'up' : 'down';
     },
-    hasRow: (networkId, target) => !!useBuffersStore().findByTarget(networkId, target),
+    hasRow: (networkId, target) =>
+      !!useBuffersStore().findByTarget(networkId, outboxRowTarget(networkId, target)),
+    rowTarget: outboxRowTarget,
     // The row says so where it can be seen: the buffer on screen, at its tail.
     failed(networkId, target, text, error) {
-      const buffer = useBuffersStore().findByTarget(networkId, target);
+      const buffer = useBuffersStore().findByTarget(networkId, outboxRowTarget(networkId, target));
       if (buffer && !buffer.detached && useNetworksStore().activeKey === buffer.key) return;
       useToastsStore().push({
         title: `${notSentCaption(error)} (${target})`,
@@ -1557,6 +1560,12 @@ const outbox = createOutbox(
   },
   outboxHeld,
 );
+
+// A line to `@#chan` is the channel's (STATUSMSG, #1408).
+function outboxRowTarget(networkId: number, target: string): string {
+  const symbols = useNetworksStore().states[networkId]?.modeSpec?.statusmsg ?? '';
+  return statusmsgChannel(target, symbols) ?? target;
+}
 
 // A failed line, sent again.
 export function retryOutboxLine(id: string): void {
