@@ -10,6 +10,7 @@ import { defineComponent, nextTick } from 'vue';
 import { mount } from '@vue/test-utils';
 import { setActivePinia, createPinia } from 'pinia';
 import { useBuffersStore } from '../stores/buffers.js';
+import { useToastsStore } from '../stores/toasts.js';
 
 vi.mock('./useLinkPreview.js', () => ({
   primePreviews: vi.fn<(texts: unknown[], toggles: unknown) => void>(),
@@ -281,6 +282,27 @@ describe('chat lines across a lost socket', () => {
     expect(outboxHeld.value).toEqual([]);
   });
 
+  it('a line that fails is toasted unless its buffer is the one on screen', async () => {
+    const ws = await signedInSocket();
+    ws.accept();
+    snapshot(ws);
+    const buffer = useBuffersStore().ensure(1, '#chan', 9);
+    const refuse = (n: number) =>
+      ws.receive({
+        kind: 'send-result',
+        clientId: lines(ws)[n]!.clientId,
+        ok: false,
+        error: 'not-connected',
+      });
+    void socketSendWithAck(line('elsewhere'));
+    refuse(0);
+    expect(useToastsStore().items.map((toast) => toast.body)).toEqual(['elsewhere']);
+    useNetworksStore().activeKey = buffer.key;
+    void socketSendWithAck(line('in view'));
+    refuse(1);
+    expect(useToastsStore().items).toHaveLength(1);
+  });
+
   it('a line the server announces as pending is no longer shown from here', async () => {
     const ws = await signedInSocket();
     ws.accept();
@@ -340,7 +362,7 @@ describe('chat lines across a lost socket', () => {
     const a = track(socketSendWithAck(line('bye')));
     resetSocket();
     await vi.advanceTimersByTimeAsync(0);
-    expect(a.result).toEqual({ ok: false, error: 'disconnected' });
+    expect(a.result).toEqual({ ok: false, error: 'disconnected', quiet: true });
     expect(outboxHeld.value).toEqual([]);
   });
 
@@ -370,6 +392,6 @@ describe('chat lines across a lost socket', () => {
     vi.stubGlobal('location', { pathname: '/recover/x', assign: vi.fn<() => void>() });
     ws.drop(WS_CLOSE_SESSION_REVOKED);
     await vi.advanceTimersByTimeAsync(0);
-    expect(a.result).toEqual({ ok: false, error: 'disconnected' });
+    expect(a.result).toEqual({ ok: false, error: 'disconnected', quiet: true });
   });
 });

@@ -13,6 +13,7 @@ function rig() {
     pings: 0,
     pongs: 0,
     rows: true,
+    told: [] as string[],
     networks: { 1: 'up', 2: 'up' } as Record<number, 'up' | 'down' | 'gone'>,
   };
   const outbox = createOutbox({
@@ -29,6 +30,7 @@ function rig() {
     pongs: () => state.pongs,
     network: (networkId) => state.networks[networkId] ?? 'gone',
     hasRow: () => state.rows,
+    failed: (_networkId, target, text, error) => state.told.push(`${target} ${text}: ${error}`),
   });
   const line = (text: string, networkId = 1): Wire => ({
     type: 'send',
@@ -232,7 +234,22 @@ describe('outbox', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(a.result).toEqual({ ok: false, error: 'not-connected', quiet: true });
     expect(failed()).toEqual(['a: not-connected']);
+    expect(state.told).toEqual(['#chan a: not-connected']);
     expect(texts()).toEqual(['a', 'b']);
+  });
+
+  // No row to send it again or drop it from, and it would hold the page open.
+  it('a failed line whose buffer is closed goes at the next thing that happens', () => {
+    const { outbox, sent, state, line, heldTexts } = rig();
+    outbox.socketReady();
+    void outbox.submit(line('a'), 8000);
+    void outbox.submit(line('b'), 8000);
+    outbox.handleAck(sent[0]!.clientId, { ok: false, error: 'not-connected' });
+    outbox.kick();
+    expect(heldTexts()).toEqual(['a', 'b']);
+    state.rows = false;
+    outbox.kick();
+    expect(heldTexts()).toEqual(['b']);
   });
 
   it('a failed line is sent again under its key when asked, and answers nobody twice', async () => {
@@ -412,7 +429,8 @@ describe('outbox', () => {
     const a = track(outbox.submit(line('a'), 8000));
     outbox.dropAll('disconnected');
     await vi.advanceTimersByTimeAsync(0);
-    expect(a.result).toEqual({ ok: false, error: 'disconnected' });
+    // Quiet: the text is not toasted or put back for whoever signs in next.
+    expect(a.result).toEqual({ ok: false, error: 'disconnected', quiet: true });
     state.open = true;
     outbox.socketReady();
     expect(sent).toHaveLength(0);

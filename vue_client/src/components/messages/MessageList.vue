@@ -2548,8 +2548,9 @@ watch(unhydrated, async (now, was) => {
   openAtUnread();
 });
 
+// A row that fails grows by its caption, with no row added.
 watch(
-  () => pendingRows.value.length,
+  () => pendingRows.value.length + pendingRows.value.filter((row) => row.notSent).length,
   async (now, was) => {
     if (now <= was || !stickToBottom.value) return;
     await nextTick();

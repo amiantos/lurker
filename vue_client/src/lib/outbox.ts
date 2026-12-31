@@ -93,6 +93,8 @@ export interface OutboxSocket {
   // Whether there is a buffer to show the line in. A line that fails with
   // none is handed back to its sender.
   hasRow(networkId: number, target: string): boolean;
+  // A line failed and stays as a row, which may not be on screen.
+  failed(networkId: number, target: string, text: string, error: string): void;
 }
 
 // A line that takes its socket down with it (a frame over the server's size
@@ -164,6 +166,12 @@ export function createOutbox(
     entry.taken = false;
     entry.error = error;
     answer(entry, { ok: false, error, quiet: true });
+    socket.failed(
+      Number(wire.networkId),
+      String(wire.target ?? ''),
+      String(wire.text ?? ''),
+      error,
+    );
   }
 
   // The ack is late. A dead socket and a slow server look the same from here,
@@ -274,19 +282,30 @@ export function createOutbox(
     pump();
   }
 
-  // Something changed that a held line may have been waiting on.
+  // Something changed that a held line may have been waiting on. A failed
+  // line whose buffer has since been closed has no row to send it again or
+  // drop it from, and goes.
   function kick(): void {
-    if (held.value.length) pump();
+    if (!held.value.length) return;
+    const rowless = entries.filter(
+      (entry) =>
+        entry.state === 'failed' &&
+        !socket.hasRow(Number(entry.wire.networkId), String(entry.wire.target ?? '')),
+    );
+    for (const entry of rowless) settle(entry, { ok: false, error: OUTBOX_FLUSHED, quiet: true });
+    if (rowless.length) publish();
+    pump();
   }
 
-  // The session is over: nothing will send these.
+  // The session is over: nothing will send these, and the text is not put on
+  // the next account's screen.
   function dropAll(error: string): void {
     ready = false;
     const dropped = entries;
     entries = [];
     for (const entry of dropped) {
       stopTimer(entry);
-      answer(entry, { ok: false, error });
+      answer(entry, { ok: false, error, quiet: true });
     }
     publish();
   }

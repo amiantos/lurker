@@ -43,7 +43,13 @@ import { useDataExportStore } from '../stores/dataExport.js';
 import { useDccStore } from '../stores/dcc.js';
 import { useUploadsStore } from '../stores/uploads.js';
 import { makeClientId } from '../utils/clientId.js';
-import { createOutbox, isChatLine, outboxHeld, type HeldLine } from '../lib/outbox.js';
+import {
+  createOutbox,
+  isChatLine,
+  notSentCaption,
+  outboxHeld,
+  type HeldLine,
+} from '../lib/outbox.js';
 import { useToastsStore } from '../stores/toasts.js';
 
 // Live DCC-chat offer toasts, keyed by network + peer.
@@ -1537,6 +1543,17 @@ const outbox = createOutbox(
       return networks.takesChat(networkId, '') ? 'up' : 'down';
     },
     hasRow: (networkId, target) => !!useBuffersStore().findByTarget(networkId, target),
+    // The row says so where it can be seen: the buffer on screen, at its tail.
+    failed(networkId, target, text, error) {
+      const buffer = useBuffersStore().findByTarget(networkId, target);
+      if (buffer && !buffer.detached && useNetworksStore().activeKey === buffer.key) return;
+      useToastsStore().push({
+        title: `${notSentCaption(error)} (${target})`,
+        body: text,
+        kind: 'error',
+        ttlMs: 8000,
+      });
+    },
   },
   outboxHeld,
 );

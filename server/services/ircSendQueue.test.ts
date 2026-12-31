@@ -772,6 +772,31 @@ describe('a held message shows as pending (#1326)', () => {
     conn.dispose();
   });
 
+  // Colours stripped under +c: the echo is the line, with other text.
+  it('ends a keyed wait on an echo the server rewrote, oldest first', () => {
+    const conn = backlog({ flood_protection: 0 }).conn;
+    const published: Array<Record<string, unknown>> = [];
+    const publish = conn.publish.bind(conn);
+    conn.publish = (event: Record<string, unknown>) => {
+      published.push(event);
+      return publish(event as never);
+    };
+    withSendKey('key-a', () => conn.say('#c', '\x02one\x02'));
+    withSendKey('key-b', () => conn.say('#c', 'two'));
+    const [one, two] = heldOf(published);
+    echoed(conn, ownRow('#d', 'one'));
+    echoed(conn, ownRow('#c', 'one', 'notice'));
+    expect(pendingFrames(published).filter((e) => e.type === 'send-pending-done')).toEqual([]);
+    echoed(conn, ownRow('#c', 'one'));
+    echoed(conn, ownRow('#c', 'two'));
+    expect(
+      pendingFrames(published)
+        .filter((e) => e.type === 'send-pending-done')
+        .map((e) => e.pendingId),
+    ).toEqual([one!.id, two!.id]);
+    conn.dispose();
+  });
+
   it('keeps the key to the send it was given for', () => {
     const conn = backlog({ flood_protection: 0 }).conn;
     const published: Array<Record<string, unknown>> = [];

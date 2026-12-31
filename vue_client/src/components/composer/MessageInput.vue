@@ -2570,7 +2570,8 @@ async function submit() {
         restoreFailedSend(origin.networkId, origin.target, origin.line);
       }
       acks.forEach((ack, i) => {
-        if (!results[i].ok) giveBackReply(ack.origin.reply ?? null);
+        // A row that can be sent again still carries its reply.
+        if (!results[i].ok && !results[i].quiet) giveBackReply(ack.origin.reply ?? null);
       });
     }
     return;
