@@ -38,4 +38,16 @@ export const BUSY_TIMEOUT_MS = 5000;
 db.pragma(`busy_timeout = ${BOOT_BUSY_TIMEOUT_MS}`);
 db.pragma('foreign_keys = ON');
 
+// Every transaction opens with BEGIN IMMEDIATE unless it asks otherwise. Under a
+// deferred BEGIN, a transaction that reads before it writes fails at once with
+// SQLITE_BUSY when another process (Litestream, the other server of a takeover)
+// holds the write lock: SQLite does not call the busy handler for a read
+// transaction upgrading to write, so busy_timeout never applies (#603, #748).
+// Taking the write lock up front waits out the budget instead.
+// better-sqlite3 hangs .deferred, .immediate and .exclusive off every variant, so
+// a caller can still ask for another mode.
+const deferredByDefault = db.transaction.bind(db);
+db.transaction = ((fn: (...args: never[]) => unknown) =>
+  deferredByDefault(fn).immediate) as typeof db.transaction;
+
 export default db;
