@@ -1,0 +1,236 @@
+// Copyright (c) 2026 Brad Root
+// SPDX-License-Identifier: MPL-2.0
+
+// @vitest-environment happy-dom
+
+// A chat line is held across a lost socket and sent again on the next one.
+
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { defineComponent, nextTick } from 'vue';
+import { mount } from '@vue/test-utils';
+import { setActivePinia, createPinia } from 'pinia';
+
+vi.mock('./useLinkPreview.js', () => ({
+  primePreviews: vi.fn<(texts: unknown[], toggles: unknown) => void>(),
+  previewRevision: { value: 0 },
+}));
+
+type Listener = (ev: { data?: string; code?: number }) => void;
+
+const sockets: FakeWebSocket[] = [];
+class FakeWebSocket {
+  static CONNECTING = 0;
+  static OPEN = 1;
+  static CLOSING = 2;
+  static CLOSED = 3;
+  readyState = FakeWebSocket.CONNECTING;
+  sent: Record<string, unknown>[] = [];
+  closeCalls = 0;
+  // A real browser delivers 'close' on a later task, leaving the socket CLOSING
+  // meanwhile. Set to hold the socket there until finishClose().
+  deferClose = false;
+  // Answers each ping, as a live server does. Off, the link is dead: sends
+  // vanish and nothing comes back.
+  alive = false;
+  private listeners = new Map<string, Set<Listener>>();
+  constructor(public url: string) {
+    sockets.push(this);
+  }
+  addEventListener(type: string, fn: Listener, opts?: { signal?: AbortSignal }): void {
+    const set = this.listeners.get(type) ?? new Set<Listener>();
+    set.add(fn);
+    this.listeners.set(type, set);
+    opts?.signal?.addEventListener('abort', () => set.delete(fn));
+  }
+  removeEventListener(): void {}
+  send(raw: string): void {
+    const frame = JSON.parse(raw) as Record<string, unknown>;
+    this.sent.push(frame);
+    if (this.alive && frame.type === 'ping') {
+      setTimeout(() => {
+        if (this.alive && this.readyState === FakeWebSocket.OPEN) this.receive({ kind: 'pong' });
+      }, 50);
+    }
+  }
+  // A browser fails a CONNECTING socket on close() and fires 'close' either way.
+  close(): void {
+    this.closeCalls += 1;
+    if (this.readyState === FakeWebSocket.CLOSED) return;
+    if (this.deferClose) {
+      this.readyState = FakeWebSocket.CLOSING;
+      return;
+    }
+    this.drop();
+  }
+  finishClose(): void {
+    this.drop();
+  }
+  accept(): void {
+    this.readyState = FakeWebSocket.OPEN;
+    this.emit('open', {});
+  }
+  receive(payload: Record<string, unknown>): void {
+    this.emit('message', { data: JSON.stringify(payload) });
+  }
+  drop(code = 1006): void {
+    this.readyState = FakeWebSocket.CLOSED;
+    this.emit('close', { code });
+  }
+  private emit(type: string, ev: { data?: string; code?: number }): void {
+    for (const fn of this.listeners.get(type) ?? []) fn(ev);
+  }
+}
+
+import {
+  useSocket,
+  resetPreviewToggleWiring,
+  resetSocket,
+  socketSendWithAck,
+  connected,
+  flushOutbox,
+} from './useSocket.js';
+import { outboxHeld } from '../lib/outbox.js';
+import { WS_CLOSE_SESSION_REVOKED } from '../../../shared/wsCloseCodes.js';
+import { useAuthStore } from '../stores/auth.js';
+import { announceBuffersOnTouch } from '../test-utils/announceBuffers.js';
+
+const RouteView = defineComponent({
+  setup() {
+    useSocket();
+    return () => null;
+  },
+});
+
+let hidden = false;
+
+async function signedInSocket(): Promise<FakeWebSocket> {
+  useAuthStore().user = { id: 1, username: 'lu', role: 'admin' } as never;
+  mount(RouteView);
+  await nextTick();
+  return sockets.at(-1)!;
+}
+
+describe('chat lines across a lost socket', () => {
+  beforeEach(() => {
+    resetSocket();
+    sockets.length = 0;
+    hidden = false;
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.resolve(new Response('{}', { status: 200 }))),
+    );
+    setActivePinia(createPinia());
+    announceBuffersOnTouch();
+    resetPreviewToggleWiring();
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    resetSocket();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    resetPreviewToggleWiring();
+  });
+
+  const line = (text: string) => ({ type: 'send', networkId: 1, target: '#chan', text });
+  const lines = (ws: FakeWebSocket) => ws.sent.filter((frame) => frame.type === 'send');
+  function track(promise: Promise<unknown> | null): { result: unknown } {
+    const box: { result: unknown } = { result: null };
+    void promise!.then((result) => (box.result = result));
+    return box;
+  }
+  async function nextSocket(): Promise<FakeWebSocket> {
+    const before = sockets.length;
+    for (let waited = 0; sockets.length === before && waited < 60_000; waited += 100) {
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    return sockets.at(-1)!;
+  }
+
+  it('a line sent into a dead socket is held, and goes once on the next socket under the same clientId', async () => {
+    const ws = await signedInSocket();
+    ws.accept();
+    const a = track(socketSendWithAck(line('hello')));
+    // No ack and no pong: the socket is replaced 10s after the send.
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(connected.value).toBe(false);
+    expect(a.result).toBeNull();
+    expect(outboxHeld.value.map((held) => held.text)).toEqual(['hello']);
+    const next = await nextSocket();
+    next.accept();
+    next.alive = true;
+    expect(lines(next)).toHaveLength(1);
+    expect(lines(next)[0]!.clientId).toBe(lines(ws)[0]!.clientId);
+    expect(outboxHeld.value).toEqual([]);
+    next.receive({ kind: 'send-result', clientId: lines(next)[0]!.clientId, ok: true });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(a.result).toMatchObject({ ok: true });
+  });
+
+  it('a line typed while the socket is down is taken, and goes when it is back', async () => {
+    const ws = await signedInSocket();
+    ws.accept();
+    ws.drop();
+    const a = socketSendWithAck(line('typed while down'));
+    expect(a).not.toBeNull();
+    expect(outboxHeld.value).toMatchObject([
+      { networkId: 1, target: '#chan', kind: 'message', text: 'typed while down' },
+    ]);
+    const next = await nextSocket();
+    next.accept();
+    expect(lines(next).map((frame) => frame.text)).toEqual(['typed while down']);
+  });
+
+  it('a request that is not a chat line is still refused with the socket down', async () => {
+    const ws = await signedInSocket();
+    ws.accept();
+    ws.drop();
+    expect(socketSendWithAck({ type: 'flush-send-queue', networkId: 1 })).toBeNull();
+  });
+
+  it('a slow ack on a socket that answers its ping fails the line, and the socket stays', async () => {
+    const ws = await signedInSocket();
+    ws.accept();
+    ws.alive = true;
+    const a = track(socketSendWithAck(line('slow')));
+    await vi.advanceTimersByTimeAsync(8_300);
+    expect(a.result).toEqual({ ok: false, error: 'timeout' });
+    expect(connected.value).toBe(true);
+    expect(outboxHeld.value).toEqual([]);
+  });
+
+  it('/flushq drops a held line, which then never goes', async () => {
+    const ws = await signedInSocket();
+    ws.accept();
+    ws.drop();
+    const a = track(socketSendWithAck(line('never mind')));
+    expect(flushOutbox(1).map((held) => held.text)).toEqual(['never mind']);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(a.result).toEqual({ ok: false, error: 'flushed' });
+    const next = await nextSocket();
+    next.accept();
+    expect(lines(next)).toEqual([]);
+  });
+
+  it('signing out fails a held line', async () => {
+    const ws = await signedInSocket();
+    ws.accept();
+    ws.drop();
+    const a = track(socketSendWithAck(line('bye')));
+    resetSocket();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(a.result).toEqual({ ok: false, error: 'disconnected' });
+    expect(outboxHeld.value).toEqual([]);
+  });
+
+  it('a session revoked with a line held fails it', async () => {
+    const ws = await signedInSocket();
+    ws.accept();
+    const a = track(socketSendWithAck(line('revoked')));
+    vi.stubGlobal('location', { pathname: '/recover/x', assign: vi.fn<() => void>() });
+    ws.drop(WS_CLOSE_SESSION_REVOKED);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(a.result).toEqual({ ok: false, error: 'disconnected' });
+  });
+});

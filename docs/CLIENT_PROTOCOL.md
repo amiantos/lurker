@@ -1012,7 +1012,18 @@ result; for
 `set-topic`, `not-connected` means the TOPIC never went out.
 This confirms acceptance only — the message itself comes back as a normal `irc`
 echo with `self:true` and its real id (§9.3). The web client times acks out
-after 8 s (client policy). A `get-mode-list` answer waits on the IRC server, whose
+after 8 s (client policy).
+
+**A `clientId` is sent once (2.10.0).** A `send`/`action`/`notice` whose
+`clientId` this user has already had answered `ok:true` is answered `ok:true`
+again and not sent. So a client that lost its socket before the ack, and
+cannot tell whether the line went, sends the same frame again on its next
+socket under the same `clientId`. A refusal is not remembered: the same
+`clientId` may be tried again. The server keeps them in memory for 24 h, and a
+restart forgets them, so against a server older than 2.10.0, or one restarted
+in the gap, a resend can post the line twice. The web client holds such lines,
+and those typed while its socket is down, shows them as pending rows, and
+sends them in order when the socket is back, each after the last was answered. A `get-mode-list` answer waits on the IRC server, whose
 reply timeout is 30 s, so give that ack longer. On networks that ACK `echo-message` upstream, that
 `self:true` frame arrives only after the IRC server reflects the send back (one
 upstream round trip, carrying the real `msgid` + server `time`); elsewhere it

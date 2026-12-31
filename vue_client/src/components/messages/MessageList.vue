@@ -479,6 +479,7 @@ import { useRedactionsStore } from '../../stores/redactions.js';
 import { redactionLabel } from '../../../../shared/redaction.js';
 import { useRelayBotsStore } from '../../stores/relayBots.js';
 import { socketSend } from '../../composables/useSocket.js';
+import { outboxHeld } from '../../lib/outbox.js';
 import { useNickColors } from '../../composables/useNickColors.js';
 import { useViewport } from '../../composables/useViewport.js';
 import {
@@ -958,15 +959,16 @@ const messages = computed(() =>
   pendingRows.value.length ? [...stored.value, ...pendingRows.value] : stored.value,
 );
 
-// Messages the network's send queue still holds (#1326), as id-less rows at
-// the foot of the list. Not under a detached slice: they belong after the
-// live tail.
+// Messages the network's send queue still holds (#1326), then the lines this
+// tab holds for a socket that is down, as id-less rows at the foot of the
+// list. Not under a detached slice: they belong after the live tail.
 const NO_PENDING: ChatMessage[] = [];
 const pendingRowCache = new Map<string, ChatMessage>();
 const pendingRows = computed((): ChatMessage[] => {
   const b = buffer.value;
-  const held = b && b.networkId != null ? networks.states[b.networkId]?.sendPending : null;
-  if (!b || b.networkId == null || b.detached || !held?.length) {
+  const queued = b && b.networkId != null ? networks.states[b.networkId]?.sendPending : null;
+  const unsent = outboxHeld.value;
+  if (!b || b.networkId == null || b.detached || !(queued?.length || unsent.length)) {
     pendingRowCache.clear();
     return NO_PENDING;
   }
@@ -974,6 +976,12 @@ const pendingRows = computed((): ChatMessage[] => {
   const nick = networks.states[networkId]?.nick ?? '';
   const rows: ChatMessage[] = [];
   const seen = new Set<string>();
+  const held = [
+    ...(queued ?? []),
+    ...unsent
+      .filter((line) => line.networkId === networkId)
+      .map((line) => ({ ...line, kind: line.kind === 'message' ? 'privmsg' : line.kind })),
+  ];
   for (const p of held) {
     if (buffers.findByTarget(networkId, p.target) !== b) continue;
     // One object per held message, so its row is not rebuilt each time

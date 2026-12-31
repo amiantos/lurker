@@ -48,7 +48,8 @@ a reason, a message. Escape puts it away until you start another command.
   understands; the reason, if you give one, travels with it.
 - `/network` — view and manage your network connections.
 - `/flushq` — drop your messages still waiting to be sent on the current
-  network (a long paste that flood protection is spacing out). Each one is
+  network (a long paste that flood protection is spacing out, or lines typed
+  while your browser had lost its connection to Lurker). Each one is
   marked not sent in its buffer. Raw lines (`/quote`), CTCP requests and
   XDCC requests are not messages and still go.
 - `/nick <newnick>` — change your nick on the current network. Lurker saves it

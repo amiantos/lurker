@@ -540,7 +540,7 @@ describe('reconnect on return to the page', () => {
     ws.alive = true;
     await vi.advanceTimersByTimeAsync(121_000);
     ws.alive = false;
-    const result = socketSendWithAck({ type: 'send' });
+    const result = socketSendWithAck({ type: 'set-topic' });
     expect(ws.sent.at(-1)).toEqual({ type: 'ping' });
     await vi.advanceTimersByTimeAsync(8_000);
     expect(await result).toEqual({ ok: false, error: 'timeout' });
@@ -560,7 +560,7 @@ describe('reconnect on return to the page', () => {
     // The heartbeat pings at 135s and would wait until 155s.
     await vi.advanceTimersByTimeAsync(15_000);
     const frames = ws.sent.length;
-    void socketSendWithAck({ type: 'send' });
+    void socketSendWithAck({ type: 'set-topic' });
     expect(ws.sent).toHaveLength(frames + 1);
     await vi.advanceTimersByTimeAsync(10_000);
     expect(connected.value).toBe(false);
@@ -574,7 +574,7 @@ describe('reconnect on return to the page', () => {
     ws.alive = false;
     // The heartbeat pings at 135s: dead at 155s. The send comes at 149s.
     await vi.advanceTimersByTimeAsync(28_000);
-    void socketSendWithAck({ type: 'send' });
+    void socketSendWithAck({ type: 'set-topic' });
     await vi.advanceTimersByTimeAsync(5_900);
     expect(connected.value).toBe(true);
     await vi.advanceTimersByTimeAsync(200);
@@ -585,7 +585,7 @@ describe('reconnect on return to the page', () => {
     const ws = await signedInSocket();
     ws.accept();
     ws.alive = true;
-    void socketSendWithAck({ type: 'send' });
+    void socketSendWithAck({ type: 'set-topic' });
     await vi.advanceTimersByTimeAsync(1_000);
     // The link dies with the ack still owed.
     ws.alive = false;
@@ -598,7 +598,7 @@ describe('reconnect on return to the page', () => {
   it('a burst of requests sends one ping', async () => {
     const ws = await signedInSocket();
     ws.accept();
-    for (let i = 0; i < 5; i++) void socketSendWithAck({ type: 'send' });
+    for (let i = 0; i < 5; i++) void socketSendWithAck({ type: 'set-topic' });
     expect(ws.sent.filter((frame) => frame.type === 'ping')).toHaveLength(1);
   });
 
@@ -606,7 +606,7 @@ describe('reconnect on return to the page', () => {
     const ws = await signedInSocket();
     ws.accept();
     ws.alive = true;
-    const result = socketSendWithAck({ type: 'send' });
+    const result = socketSendWithAck({ type: 'set-topic' });
     await vi.advanceTimersByTimeAsync(8_000);
     expect(await result).toEqual({ ok: false, error: 'timeout' });
     await vi.advanceTimersByTimeAsync(40_000);

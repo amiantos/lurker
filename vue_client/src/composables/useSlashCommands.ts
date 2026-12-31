@@ -119,7 +119,7 @@ import { useWhoisStore } from '../stores/whois.js';
 import { useChanlistStore } from '../stores/chanlist.js';
 import { useChannelListModal } from './useChannelListModal.js';
 import { useChannelModal } from './useChannelModal.js';
-import { socketSend, socketSendWithAck, type AckResult } from './useSocket.js';
+import { socketSend, socketSendWithAck, flushOutbox, type AckResult } from './useSocket.js';
 import type { MarkupLevel } from '../../../shared/formatMarkup.js';
 import { parseAwayFlag } from '../utils/awayFlag.js';
 import { reactionFromInput } from '../utils/emojiShortcodes.js';
@@ -2288,17 +2288,20 @@ export function useSlashCommands(host: SlashCommandHost) {
   function cmdFlushq(line: string, networkId: number, target: string): boolean {
     // HexChat's name for it (#1322). The server marks each dropped message not
     // sent in its own buffer; this line is the count, or that nothing was waiting.
-    const pending = socketSendWithAck({ type: 'flush-send-queue', networkId });
-    if (!pending) {
-      toastSendFailure('disconnected', line);
-      return false;
+    //
+    // First the lines this tab holds for a socket that is down, which the
+    // server never saw. They are marked the way the server marks its own.
+    const unsent = flushOutbox(networkId);
+    for (const held of unsent) {
+      buffers.pushMessage({
+        networkId,
+        target: held.target,
+        type: 'error',
+        text: `not sent (send queue cleared): ${held.text}`,
+        time: new Date().toISOString(),
+      });
     }
-    void pending.then((result) => {
-      if (!result.ok) {
-        toastSendFailure(result.error ?? 'unknown', line);
-        return;
-      }
-      const dropped = (result.data as { dropped?: number } | undefined)?.dropped ?? 0;
+    const report = (dropped: number) =>
       localInfo(
         networkId,
         target,
@@ -2306,6 +2309,22 @@ export function useSlashCommands(host: SlashCommandHost) {
           ? 'nothing of yours is waiting to be sent'
           : `dropped ${dropped} waiting ${dropped === 1 ? 'message' : 'messages'}`,
       );
+    const pending = socketSendWithAck({ type: 'flush-send-queue', networkId });
+    if (!pending) {
+      // The socket is down, so the server's queue cannot be asked.
+      if (unsent.length) report(unsent.length);
+      else toastSendFailure('disconnected', line);
+      return unsent.length > 0;
+    }
+    void pending.then((result) => {
+      if (!result.ok) {
+        if (unsent.length) report(unsent.length);
+        toastSendFailure(result.error ?? 'unknown', line);
+        return;
+      }
+      const dropped =
+        ((result.data as { dropped?: number } | undefined)?.dropped ?? 0) + unsent.length;
+      report(dropped);
     });
     return true;
   }

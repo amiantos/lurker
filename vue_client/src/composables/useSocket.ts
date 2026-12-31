@@ -43,6 +43,7 @@ import { useDataExportStore } from '../stores/dataExport.js';
 import { useDccStore } from '../stores/dcc.js';
 import { useUploadsStore } from '../stores/uploads.js';
 import { makeClientId } from '../utils/clientId.js';
+import { createOutbox, isChatLine, outboxHeld, type HeldLine } from '../lib/outbox.js';
 import { useToastsStore } from '../stores/toasts.js';
 
 // Live DCC-chat offer toasts, keyed by network + peer.
@@ -289,6 +290,8 @@ function retireSocket(closeSocket = true): { lostInBackground: boolean; livedMs:
     livenessProbeTimer = null;
   }
   pendingProbe = null;
+  // Chat lines are held for the next socket; every other request fails.
+  outbox.socketLost();
   failAllPendingAcks('disconnected');
   // In-flight history responses died with the socket; this unwedges the
   // per-buffer loadingHistory guards.
@@ -305,6 +308,7 @@ function retireSocket(closeSocket = true): { lostInBackground: boolean; livedMs:
 function abandonDeadSocket(): void {
   const loss = retireSocket();
   if (useAuthStore().user) scheduleReconnect(loss);
+  else outbox.dropAll('disconnected');
 }
 
 type SocketLoss = { lostInBackground: boolean; livedMs: number };
@@ -1343,6 +1347,8 @@ function dispatchFrame(payload: any): void {
     return;
   }
   if (payload.kind === 'send-result') {
+    const result = { ok: !!payload.ok, error: payload.error, data: payload.data };
+    if (outbox.handleAck(payload.clientId, result)) return;
     const resolver = pendingAcks.get(payload.clientId);
     if (resolver) resolver({ ok: !!payload.ok, error: payload.error, data: payload.data });
     return;
@@ -1428,6 +1434,7 @@ function open() {
           /* ignore */
         }
       }
+      outbox.socketReady();
     },
     opts,
   );
@@ -1451,6 +1458,7 @@ function open() {
       // resetSession() can't be imported here without a cycle.
       if (ev.code === WS_CLOSE_SESSION_REVOKED) {
         auth.user = null;
+        outbox.dropAll('disconnected');
         // The recovering tab is left alone: the server closes sockets before
         // minting the new session, so navigating would cancel the in-flight
         // redemption and lose its Set-Cookie with the single-use link spent.
@@ -1458,6 +1466,7 @@ function open() {
         return;
       }
       if (auth.user) scheduleReconnect(loss);
+      else outbox.dropAll('disconnected');
     },
     opts,
   );
@@ -1485,13 +1494,43 @@ function failAllPendingAcks(error: string): void {
   for (const resolver of entries) resolver({ ok: false, error });
 }
 
+// Chat lines the server has not answered for (lib/outbox.ts): held while the
+// socket is down or was lost before the ack, and sent again on the next one.
+const outbox = createOutbox(
+  {
+    send(wire) {
+      if (!socket || socket.readyState !== WebSocket.OPEN) return false;
+      try {
+        socket.send(JSON.stringify(wire));
+      } catch (_) {
+        return false;
+      }
+      // The ack may wait on the IRC server; a ping's reply waits on nothing.
+      probeSocket(false);
+      return true;
+    },
+    probe: () => probeSocket(false),
+    probeUnanswered,
+  },
+  outboxHeld,
+);
+
+// /flushq: drops a network's held lines and returns them.
+export function flushOutbox(networkId: number): HeldLine[] {
+  return outbox.flush(networkId);
+}
+
 // Returns null synchronously if the socket isn't open, so the caller can tell
 // nothing was sent. Otherwise resolves on the server ACK, a socket close or
 // the timeout. `timeoutMs` is for replies that wait on the IRC server.
+//
+// A chat line is never refused while signed in: with the socket down it is
+// held, and its promise settles when the line has gone or been dropped.
 export function socketSendWithAck(
   payload: Record<string, unknown>,
   { timeoutMs = ACK_TIMEOUT_MS }: { timeoutMs?: number } = {},
 ): Promise<AckResult> | null {
+  if (isChatLine(payload) && useAuthStore().user) return outbox.submit(payload, timeoutMs);
   if (!socket || socket.readyState !== WebSocket.OPEN) return null;
   const clientId = makeClientId();
   const wire = { ...payload, clientId };
@@ -1571,6 +1610,7 @@ export function resetSocket(): void {
   socketReturnedAt = null;
   lastLossInBackground = false;
   setSeenEventCursor(0);
+  outbox.dropAll('disconnected');
   failAllPendingAcks('disconnected');
 }
 
