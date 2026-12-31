@@ -13,7 +13,7 @@ import path from 'path';
 import multer from 'multer';
 import { requireAuth } from '../middleware/auth.js';
 import db from '../db/index.js';
-import { computeExportPreview } from '../services/exports/exportService.js';
+import { exportPreviewFor } from '../services/exports/exportService.js';
 import {
   startExport,
   startLogExport,
@@ -42,8 +42,7 @@ function parseBool(v: unknown): boolean {
 
 router.get('/preview', async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const settingsOnly = await computeExportPreview(db, req.user!.id, { includeMessages: false });
-    const withMessages = await computeExportPreview(db, req.user!.id, { includeMessages: true });
+    const { settingsOnly, withMessages } = await exportPreviewFor(db, req.user!.id);
     res.json({
       settingsOnly,
       withMessages,

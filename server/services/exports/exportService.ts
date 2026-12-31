@@ -170,6 +170,26 @@ export async function computeExportPreview(
   return counts;
 }
 
+export interface ExportPreview {
+  settingsOnly: Record<string, number>;
+  withMessages: Record<string, number>;
+}
+
+// One count per user at a time: every caller that arrives while it runs gets
+// its result, so repeated requests cannot stack walks of the same history.
+const previewsInFlight = new Map<number, Promise<ExportPreview>>();
+
+export function exportPreviewFor(db: Database, userId: number): Promise<ExportPreview> {
+  const running = previewsInFlight.get(userId);
+  if (running) return running;
+  const preview = (async () => ({
+    settingsOnly: await computeExportPreview(db, userId, { includeMessages: false }),
+    withMessages: await computeExportPreview(db, userId, { includeMessages: true }),
+  }))().finally(() => previewsInFlight.delete(userId));
+  previewsInFlight.set(userId, preview);
+  return preview;
+}
+
 // Rows per page of the message count, and per synchronous chunk between yields.
 const COUNT_PAGE = 50_000;
 
@@ -289,10 +309,16 @@ export async function buildExportZip(
     // The manifest needs the count before the stream drains.
     // Raced with archiveDone: entries appended above may already be flowing to
     // the destination, a failed one rejects it at once, and an unawaited
-    // rejection would take the process down.
+    // rejection would take the process down. One that closed without an error
+    // is as gone: finalizing into it would wait on backpressure for ever.
     let total: number;
     try {
-      total = await Promise.race([countExportMessages(db, userId), archiveDone.then(() => 0)]);
+      total = await Promise.race([
+        countExportMessages(db, userId),
+        archiveDone.then((): number => {
+          throw new Error('export destination closed before the archive was written');
+        }),
+      ]);
     } catch (err) {
       archive.abort();
       throw err;

@@ -47,6 +47,7 @@ let buildExportZip: typeof import('./exportService.js').buildExportZip;
 let buildExportFilename: typeof import('./exportService.js').buildExportFilename;
 let computeExportPreview: typeof import('./exportService.js').computeExportPreview;
 let countExportMessages: typeof import('./exportService.js').countExportMessages;
+let exportPreviewFor: typeof import('./exportService.js').exportPreviewFor;
 let EXPORT_FORMAT_VERSION: typeof import('../../db/exportSchema.js').EXPORT_FORMAT_VERSION;
 
 beforeAll(async () => {
@@ -63,8 +64,13 @@ beforeAll(async () => {
   ({ addRule } = await import('../../db/ignoredMasks.js'));
   ({ addBookmark } = await import('../../db/bookmarks.js'));
   ({ addReaction, removeReaction } = await import('../../db/reactions.js'));
-  ({ buildExportZip, buildExportFilename, computeExportPreview, countExportMessages } =
-    await import('./exportService.js'));
+  ({
+    buildExportZip,
+    buildExportFilename,
+    computeExportPreview,
+    countExportMessages,
+    exportPreviewFor,
+  } = await import('./exportService.js'));
   ({ EXPORT_FORMAT_VERSION } = await import('../../db/exportSchema.js'));
 });
 
@@ -562,6 +568,17 @@ describe('buildExportZip with a failing destination', () => {
     expect(progress).toEqual([]);
   });
 
+  it('rejects when the destination closes early without an error', async () => {
+    const aliceRow = db.prepare(`SELECT id FROM users WHERE username = 'alice'`).get() as {
+      id: number;
+    };
+    const dest = new Writable({ write: (_chunk, _enc, cb) => cb() });
+    dest.destroy();
+    await expect(buildExportZip(db, aliceRow.id, { includeMessages: true }, dest)).rejects.toThrow(
+      'closed before the archive was written',
+    );
+  });
+
   it('reports the total before the first page', async () => {
     const aliceRow = db.prepare(`SELECT id FROM users WHERE username = 'alice'`).get() as {
       id: number;
@@ -591,6 +608,34 @@ describe('computeExportPreview', () => {
     };
     const counts = await computeExportPreview(db, aliceRow.id, { includeMessages: true });
     expect(counts.messages).toBeGreaterThan(0);
+  });
+  it('counts messages with yields, and one count serves every caller meanwhile', async () => {
+    const aliceRow = db.prepare(`SELECT id FROM users WHERE username = 'alice'`).get() as {
+      id: number;
+    };
+    let yields = 0;
+    const real = globalThis.setImmediate;
+    const spy = vi.spyOn(globalThis, 'setImmediate').mockImplementation(((
+      fn: () => void,
+      ...args: []
+    ) => {
+      yields++;
+      return real(fn, ...args);
+    }) as typeof setImmediate);
+    try {
+      const first = exportPreviewFor(db, aliceRow.id);
+      expect(exportPreviewFor(db, aliceRow.id)).toBe(first);
+      const preview = await first;
+      expect(preview.settingsOnly.messages).toBe(0);
+      expect(preview.withMessages.messages).toBeGreaterThan(0);
+      expect(yields).toBeGreaterThan(0);
+      // Settled, so the next caller counts afresh.
+      const next = exportPreviewFor(db, aliceRow.id);
+      expect(next).not.toBe(first);
+      await next;
+    } finally {
+      spy.mockRestore();
+    }
   });
   // One row per page: the count crosses page ends and networks, with a yield
   // between pages, and still agrees with a plain COUNT(*).
