@@ -5,7 +5,7 @@ import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { PassThrough } from 'stream';
+import { PassThrough, Writable } from 'stream';
 import sharp from 'sharp';
 import yauzl from 'yauzl';
 import type { User } from '../../db/users.js';
@@ -501,8 +501,9 @@ describe('export under concurrent IRC writes (lurker#175 regression)', () => {
     return buildExportZip(db, u.id, { includeMessages: true, messagePageSize: 25 }, sink, () => {
       pages += 1;
     }).then(() => {
-      // 300 rows at 25 a page is 12 pages, plus the final progress report.
-      expect(pages).toBe(13);
+      // 300 rows at 25 a page is 12 pages, plus the total reported before the
+      // first page and the final progress report.
+      expect(pages).toBe(14);
     });
   });
 
@@ -540,6 +541,38 @@ describe('buildExportFilename', () => {
   it('sanitizes special chars', () => {
     const name = buildExportFilename('al ice/!.', { includeMessages: true });
     expect(name).toMatch(/^lurker-export-al_ice___-\d{8}\.lurk$/);
+  });
+});
+
+describe('buildExportZip with a failing destination', () => {
+  // The message count yields, so a destination error can land while nothing
+  // else awaits the archive: it must fail the build, not go unhandled.
+  it('rejects when the destination fails during the message count', async () => {
+    const aliceRow = db.prepare(`SELECT id FROM users WHERE username = 'alice'`).get() as {
+      id: number;
+    };
+    const dest = new Writable({ write: (_chunk, _enc, cb) => cb() });
+    dest.destroy(new Error('disk full'));
+    const progress: Array<[number, number]> = [];
+    await expect(
+      buildExportZip(db, aliceRow.id, { includeMessages: true }, dest, (p, t) =>
+        progress.push([p, t]),
+      ),
+    ).rejects.toThrow('disk full');
+    expect(progress).toEqual([]);
+  });
+
+  it('reports the total before the first page', async () => {
+    const aliceRow = db.prepare(`SELECT id FROM users WHERE username = 'alice'`).get() as {
+      id: number;
+    };
+    const progress: Array<[number, number]> = [];
+    const dest = new Writable({ write: (_chunk, _enc, cb) => cb() });
+    await buildExportZip(db, aliceRow.id, { includeMessages: true }, dest, (p, t) =>
+      progress.push([p, t]),
+    );
+    expect(progress[0]![0]).toBe(0);
+    expect(progress[0]![1]).toBeGreaterThan(0);
   });
 });
 

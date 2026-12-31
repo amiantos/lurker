@@ -287,7 +287,18 @@ export async function buildExportZip(
   if (includeMessages) {
     sections.push('messages');
     // The manifest needs the count before the stream drains.
-    const total = await countExportMessages(db, userId);
+    // Raced with archiveDone: entries appended above may already be flowing to
+    // the destination, a failed one rejects it at once, and an unawaited
+    // rejection would take the process down.
+    let total: number;
+    try {
+      total = await Promise.race([countExportMessages(db, userId), archiveDone.then(() => 0)]);
+    } catch (err) {
+      archive.abort();
+      throw err;
+    }
+    // Before the first page streams, so the job shows its size from the start.
+    onProgress?.(0, total);
     counts.messages = total;
     const messagesStream = Readable.from(
       messagesNdjsonGenerator(db, userId, total, onProgress, messagePageSize),
