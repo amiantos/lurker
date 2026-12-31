@@ -12,6 +12,7 @@ function rig() {
     open: true,
     pings: 0,
     pongs: 0,
+    rows: true,
     networks: { 1: 'up', 2: 'up' } as Record<number, 'up' | 'down' | 'gone'>,
   };
   const outbox = createOutbox({
@@ -27,6 +28,7 @@ function rig() {
     },
     pongs: () => state.pongs,
     network: (networkId) => state.networks[networkId] ?? 'gone',
+    hasRow: () => state.rows,
   });
   const line = (text: string, networkId = 1): Wire => ({
     type: 'send',
@@ -41,8 +43,11 @@ function rig() {
     return box;
   }
   const texts = () => sent.map((wire) => wire.text);
+  // Every line the outbox shows, waiting or failed.
   const heldTexts = () => outbox.held.value.map((held) => held.text);
-  return { outbox, sent, state, line, track, texts, heldTexts };
+  const failed = () =>
+    outbox.held.value.filter((held) => held.failed).map((held) => `${held.text}: ${held.failed}`);
+  return { outbox, sent, state, line, track, texts, heldTexts, failed };
 }
 
 describe('outbox', () => {
@@ -61,15 +66,16 @@ describe('outbox', () => {
     expect(isChatLine({})).toBe(false);
   });
 
-  it('a line goes at once on an open socket, and is not shown as held', async () => {
+  it('a line goes at once on an open socket, and shows until it is answered', async () => {
     const { outbox, sent, line, track, heldTexts } = rig();
     outbox.socketReady();
     const a = track(outbox.submit(line('a'), 8000));
     expect(sent).toHaveLength(1);
-    expect(heldTexts()).toEqual([]);
+    expect(heldTexts()).toEqual(['a']);
     outbox.handleAck(sent[0]!.clientId, { ok: true });
     await vi.advanceTimersByTimeAsync(0);
     expect(a.result).toEqual({ ok: true });
+    expect(heldTexts()).toEqual([]);
   });
 
   it('lines typed one after another on an open socket do not wait on each other', () => {
@@ -90,10 +96,10 @@ describe('outbox', () => {
     state.open = true;
     outbox.socketReady();
     expect(sent).toHaveLength(1);
-    expect(heldTexts()).toEqual([]);
     outbox.handleAck(sent[0]!.clientId, { ok: true });
     await vi.advanceTimersByTimeAsync(0);
     expect(a.result).toEqual({ ok: true });
+    expect(heldTexts()).toEqual([]);
   });
 
   it('a line whose socket is lost before the ack is sent again under the same key', () => {
@@ -110,7 +116,7 @@ describe('outbox', () => {
   });
 
   it('a line that has lost three sockets from under it fails, and is not sent a fourth time', async () => {
-    const { outbox, sent, line, track } = rig();
+    const { outbox, sent, line, track, failed } = rig();
     const a = track(outbox.submit(line('a'), 8000));
     for (let i = 0; i < 3; i++) {
       outbox.socketReady();
@@ -118,7 +124,8 @@ describe('outbox', () => {
       outbox.socketLost();
     }
     await vi.advanceTimersByTimeAsync(0);
-    expect(a.result).toEqual({ ok: false, error: 'disconnected' });
+    expect(a.result).toEqual({ ok: false, error: 'disconnected', quiet: true });
+    expect(failed()).toEqual(['a: disconnected']);
     outbox.socketReady();
     expect(sent).toHaveLength(3);
   });
@@ -141,7 +148,7 @@ describe('outbox', () => {
     state.networks[1] = 'down';
     outbox.socketReady();
     expect(texts()).toEqual(['b']);
-    expect(heldTexts()).toEqual(['a']);
+    expect(heldTexts()).toEqual(['a', 'b']);
     outbox.handleAck(sent[0]!.clientId, { ok: true });
     outbox.kick();
     expect(texts()).toEqual(['b']);
@@ -170,9 +177,11 @@ describe('outbox', () => {
     expect(outbox.held.value.map((held) => held.mayHaveGone)).toEqual([true, false]);
   });
 
+  // No buffer to show it in: the sender has it back.
   it('a line for a network that is gone fails', async () => {
     const { outbox, sent, state, line, track } = rig();
     state.open = false;
+    state.rows = false;
     const a = track(outbox.submit(line('a', 1), 8000));
     state.open = true;
     state.networks[1] = 'gone';
@@ -191,7 +200,7 @@ describe('outbox', () => {
     state.open = true;
     outbox.socketReady();
     expect(texts()).toEqual(['a']);
-    expect(heldTexts()).toEqual(['b', 'c']);
+    expect(heldTexts()).toEqual(['a', 'b', 'c']);
     outbox.handleAck(sent[0]!.clientId, { ok: true });
     expect(texts()).toEqual(['a', 'b']);
     outbox.handleAck(sent[1]!.clientId, { ok: true });
@@ -213,7 +222,7 @@ describe('outbox', () => {
   });
 
   it('a refusal on the way out fails that line and the next still goes', async () => {
-    const { outbox, sent, state, line, track, texts } = rig();
+    const { outbox, sent, state, line, track, texts, failed } = rig();
     state.open = false;
     const a = track(outbox.submit(line('a'), 8000));
     void outbox.submit(line('b'), 8000);
@@ -221,8 +230,103 @@ describe('outbox', () => {
     outbox.socketReady();
     outbox.handleAck(sent[0]!.clientId, { ok: false, error: 'not-connected' });
     await vi.advanceTimersByTimeAsync(0);
-    expect(a.result).toEqual({ ok: false, error: 'not-connected' });
+    expect(a.result).toEqual({ ok: false, error: 'not-connected', quiet: true });
+    expect(failed()).toEqual(['a: not-connected']);
     expect(texts()).toEqual(['a', 'b']);
+  });
+
+  it('a failed line is sent again under its key when asked, and answers nobody twice', async () => {
+    const { outbox, sent, line, track, heldTexts, failed } = rig();
+    outbox.socketReady();
+    const a = track(outbox.submit(line('a'), 8000));
+    outbox.handleAck(sent[0]!.clientId, { ok: false, error: 'not-connected' });
+    await vi.advanceTimersByTimeAsync(0);
+    const first = a.result;
+    outbox.retry(sent[0]!.clientId as string);
+    expect(failed()).toEqual([]);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]!.idempotencyKey).toBe(sent[0]!.idempotencyKey);
+    outbox.handleAck(sent[1]!.clientId, { ok: true });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(heldTexts()).toEqual([]);
+    expect(a.result).toBe(first);
+  });
+
+  it('a failed line sent again with the socket down waits for it', () => {
+    const { outbox, sent, state, line } = rig();
+    outbox.socketReady();
+    void outbox.submit(line('a'), 8000);
+    outbox.handleAck(sent[0]!.clientId, { ok: false, error: 'not-connected' });
+    outbox.socketLost();
+    state.open = false;
+    outbox.retry(sent[0]!.clientId as string);
+    expect(sent).toHaveLength(1);
+    state.open = true;
+    outbox.socketReady();
+    expect(sent).toHaveLength(2);
+  });
+
+  it('a failed line with no buffer to show it in is handed back', async () => {
+    const { outbox, sent, state, line, track, heldTexts } = rig();
+    state.rows = false;
+    outbox.socketReady();
+    const a = track(outbox.submit(line('a'), 8000));
+    outbox.handleAck(sent[0]!.clientId, { ok: false, error: 'not-connected' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(a.result).toEqual({ ok: false, error: 'not-connected' });
+    expect(heldTexts()).toEqual([]);
+  });
+
+  it('one line is dropped when asked, waiting or failed, and the rest go on', async () => {
+    const { outbox, sent, state, line, track, heldTexts } = rig();
+    state.open = false;
+    const a = track(outbox.submit(line('a'), 8000));
+    void outbox.submit(line('b'), 8000);
+    expect(outbox.discard(outbox.held.value[0]!.id)?.text).toBe('a');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(a.result).toEqual({ ok: false, error: OUTBOX_FLUSHED, quiet: true });
+    state.open = true;
+    outbox.socketReady();
+    expect(sent.map((wire) => wire.text)).toEqual(['b']);
+    outbox.handleAck(sent[0]!.clientId, { ok: false, error: 'not-connected' });
+    expect(outbox.discard(sent[0]!.clientId as string)?.failed).toBe('not-connected');
+    expect(heldTexts()).toEqual([]);
+    expect(outbox.discard('nothing')).toBeNull();
+  });
+
+  // The server's pending row ends when the line's own row lands, which can be
+  // before the ack: a row still shown here would come back for that moment.
+  it('a line the server has announced is the server’s to show from then on', () => {
+    const { outbox, sent, line, heldTexts } = rig();
+    outbox.socketReady();
+    void outbox.submit(line('a'), 8000);
+    void outbox.submit(line('b'), 8000);
+    outbox.taken(sent[0]!.idempotencyKey);
+    expect(heldTexts()).toEqual(['b']);
+    outbox.socketLost();
+    expect(heldTexts()).toEqual(['b']);
+    outbox.taken('not one of ours');
+    expect(heldTexts()).toEqual(['b']);
+  });
+
+  it('a line announced and then refused shows again, as failed', () => {
+    const { outbox, sent, line, failed } = rig();
+    outbox.socketReady();
+    void outbox.submit(line('a'), 8000);
+    outbox.taken(sent[0]!.idempotencyKey);
+    outbox.handleAck(sent[0]!.clientId, { ok: false, error: 'not-connected' });
+    expect(failed()).toEqual(['a: not-connected']);
+  });
+
+  it('a line on the wire may have gone, and one only held has not', () => {
+    const { outbox, state, line } = rig();
+    outbox.socketReady();
+    void outbox.submit(line('a'), 8000);
+    expect(outbox.held.value[0]!.mayHaveGone).toBe(true);
+    outbox.dropAll('disconnected');
+    state.open = false;
+    void outbox.submit(line('b'), 8000);
+    expect(outbox.held.value[0]!.mayHaveGone).toBe(false);
   });
 
   it('a late ack is a timeout once a ping sent after the line is answered', async () => {
@@ -234,7 +338,7 @@ describe('outbox', () => {
     expect(a.result).toBeNull();
     state.pongs += 1;
     await vi.advanceTimersByTimeAsync(250);
-    expect(a.result).toEqual({ ok: false, error: 'timeout' });
+    expect(a.result).toEqual({ ok: false, error: 'timeout', quiet: true });
   });
 
   // #1744: on a slow link the ack is behind the pongs to earlier pings, and a
@@ -297,7 +401,7 @@ describe('outbox', () => {
     const b = track(outbox.submit(line('b', 2), 8000));
     expect(outbox.flush(1).map((held) => held.text)).toEqual(['a']);
     await vi.advanceTimersByTimeAsync(0);
-    expect(a.result).toEqual({ ok: false, error: OUTBOX_FLUSHED });
+    expect(a.result).toEqual({ ok: false, error: OUTBOX_FLUSHED, quiet: true });
     expect(b.result).toBeNull();
     expect(heldTexts()).toEqual(['b']);
   });

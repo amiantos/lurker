@@ -116,6 +116,24 @@ describe('a chat line sent again under the same idempotency key', () => {
     });
   }
 
+  // The connection reads it there to announce the line as pending (sendKey.ts).
+  for (const type of ['send', 'action', 'notice'] as const) {
+    it(`${type}: the key is in scope while the line is sent, and not after`, async () => {
+      const { currentSendKey } = await import('../irc/sendKey.js');
+      const seen: Array<string | undefined> = [];
+      vi.spyOn(ircManager, type).mockImplementation((() => {
+        seen.push(currentSendKey());
+        return true;
+      }) as never);
+      const frame = { type, networkId, target: '#chan', text: 'hello', clientId: 'c-1' };
+      await ack({ ...frame, idempotencyKey: `k-${type}` });
+      await ack({ ...frame, clientId: 'c-2' });
+      await ack({ ...frame, clientId: 'c-3', idempotencyKey: 'x'.repeat(200) });
+      expect(seen).toEqual([`k-${type}`, undefined, undefined]);
+      expect(currentSendKey()).toBeUndefined();
+    });
+  }
+
   // The native apps count theirs up from 1 on every launch.
   it('a clientId seen before, with no key, is another line', async () => {
     const sent = vi.spyOn(ircManager, 'send').mockReturnValue(true as never);

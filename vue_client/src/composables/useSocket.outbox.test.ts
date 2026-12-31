@@ -9,6 +9,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { defineComponent, nextTick } from 'vue';
 import { mount } from '@vue/test-utils';
 import { setActivePinia, createPinia } from 'pinia';
+import { useBuffersStore } from '../stores/buffers.js';
 
 vi.mock('./useLinkPreview.js', () => ({
   primePreviews: vi.fn<(texts: unknown[], toggles: unknown) => void>(),
@@ -87,7 +88,9 @@ import {
   resetSocket,
   socketSendWithAck,
   connected,
+  discardOutboxLine,
   flushOutbox,
+  retryOutboxLine,
 } from './useSocket.js';
 import { outboxHeld } from '../lib/outbox.js';
 import { WS_CLOSE_SESSION_REVOKED } from '../../../shared/wsCloseCodes.js';
@@ -172,10 +175,10 @@ describe('chat lines across a lost socket', () => {
     snapshot(next);
     expect(lines(next)).toHaveLength(1);
     expect(lines(next)[0]!.idempotencyKey).toBe(lines(ws)[0]!.idempotencyKey);
-    expect(outboxHeld.value).toEqual([]);
     next.receive({ kind: 'send-result', clientId: lines(next)[0]!.clientId, ok: true });
     await vi.advanceTimersByTimeAsync(0);
     expect(a.result).toMatchObject({ ok: true });
+    expect(outboxHeld.value).toEqual([]);
   });
 
   it('a line typed while the socket is down is taken, and goes when it is back', async () => {
@@ -253,6 +256,53 @@ describe('chat lines across a lost socket', () => {
     expect(lines(ws)).toHaveLength(1);
   });
 
+  it('a line shows from the keypress, and a refused one stays to be sent again or dropped', async () => {
+    const ws = await signedInSocket();
+    ws.accept();
+    snapshot(ws);
+    useBuffersStore().ensure(1, '#chan', 9);
+    const a = track(socketSendWithAck(line('refused')));
+    expect(outboxHeld.value.map((held) => held.text)).toEqual(['refused']);
+    ws.receive({
+      kind: 'send-result',
+      clientId: lines(ws)[0]!.clientId,
+      ok: false,
+      error: 'not-connected',
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    // Its row answers for it: nothing for the composer to report or hand back.
+    expect(a.result).toEqual({ ok: false, error: 'not-connected', quiet: true });
+    expect(outboxHeld.value.map((held) => held.failed)).toEqual(['not-connected']);
+    retryOutboxLine(outboxHeld.value[0]!.id);
+    expect(lines(ws)).toHaveLength(2);
+    expect(lines(ws)[1]!.idempotencyKey).toBe(lines(ws)[0]!.idempotencyKey);
+    ws.receive({ kind: 'send-result', clientId: lines(ws)[1]!.clientId, ok: false, error: 'x' });
+    expect(discardOutboxLine(outboxHeld.value[0]!.id)?.text).toBe('refused');
+    expect(outboxHeld.value).toEqual([]);
+  });
+
+  it('a line the server announces as pending is no longer shown from here', async () => {
+    const ws = await signedInSocket();
+    ws.accept();
+    snapshot(ws);
+    void socketSendWithAck(line('taken'));
+    expect(outboxHeld.value).toHaveLength(1);
+    ws.receive({
+      kind: 'irc',
+      type: 'send-pending',
+      networkId: 1,
+      target: ':server:1',
+      pending: {
+        id: 'p1',
+        target: '#chan',
+        kind: 'privmsg',
+        text: 'taken',
+        key: lines(ws)[0]!.idempotencyKey,
+      },
+    });
+    expect(outboxHeld.value).toEqual([]);
+  });
+
   it('/flushq drops a held line, which then never goes', async () => {
     const ws = await signedInSocket();
     ws.accept();
@@ -260,7 +310,7 @@ describe('chat lines across a lost socket', () => {
     const a = track(socketSendWithAck(line('never mind')));
     expect(flushOutbox(1).map((held) => held.text)).toEqual(['never mind']);
     await vi.advanceTimersByTimeAsync(0);
-    expect(a.result).toEqual({ ok: false, error: 'flushed' });
+    expect(a.result).toEqual({ ok: false, error: 'flushed', quiet: true });
     const next = await nextSocket();
     next.accept();
     snapshot(next);

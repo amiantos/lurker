@@ -708,7 +708,7 @@ export function useSlashCommands(host: SlashCommandHost) {
     // 'notice' is not counted: it puts nothing in the buffer the command was run from.
     if (payload.type === 'send' || payload.type === 'action') chatMessagesSent += 1;
     const settled = pending.then((result) => {
-      if (!result.ok) toastSendFailure(result.error ?? 'unknown', body);
+      if (!result.ok && !result.quiet) toastSendFailure(result.error ?? 'unknown', body);
       return result;
     });
     if (origin) {

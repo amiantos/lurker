@@ -83,6 +83,8 @@ export interface AckResult {
   error?: string;
   // The reply of a request-shaped message. Absent on a plain send's ACK.
   data?: unknown;
+  // A chat line whose buffer shows what became of it (lib/outbox.ts).
+  quiet?: boolean;
 }
 
 export interface SocketAPI {
@@ -465,6 +467,8 @@ function applyEvent(event: any): boolean {
       break;
     case 'send-pending':
       networks.applySendPending(event);
+      // One of this tab's own, which the server shows from here on.
+      outbox.taken(event.pending?.key);
       break;
     case 'send-pending-done':
       networks.applySendPendingDone(event);
@@ -1532,9 +1536,20 @@ const outbox = createOutbox(
       // The target's own exception (a DCC chat) is the outbox's to make.
       return networks.takesChat(networkId, '') ? 'up' : 'down';
     },
+    hasRow: (networkId, target) => !!useBuffersStore().findByTarget(networkId, target),
   },
   outboxHeld,
 );
+
+// A failed line, sent again.
+export function retryOutboxLine(id: string): void {
+  outbox.retry(id);
+}
+
+// One line dropped by the user, which is returned.
+export function discardOutboxLine(id: string): HeldLine | null {
+  return outbox.discard(id);
+}
 
 // /flushq: drops a network's held lines and returns them.
 export function flushOutbox(networkId: number): HeldLine[] {

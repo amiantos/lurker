@@ -200,6 +200,7 @@ import {
   extractExtras,
   buildUserhost,
 } from './events.js';
+import { currentSendKey } from './sendKey.js';
 import {
   SEND_REJECTION_ATTRIBUTION_MS,
   TYPING_MIN_GAP_MS,
@@ -6087,7 +6088,9 @@ export class IrcConnection {
   }
 
   // A user's message entering the send queue (#1326). Still unsent at `wrote()`,
-  // it is announced as `send-pending`; one that goes at once never is.
+  // it is announced as `send-pending`; one that goes at once never is, unless
+  // it was sent under a key: its client shows it from the keypress and waits
+  // on the end of this to know its row has landed.
   // With no `row` the server's echo is the row: the wait ends as that echo is
   // published (settlePendingEcho), or after PENDING_ECHO_WAIT_MS.
   // The frames go to the server buffer and name the message's buffer inside:
@@ -6106,6 +6109,23 @@ export class IrcConnection {
     target = this.statusTarget(target)?.channel ?? target;
     let state: 'writing' | 'waiting' | 'over' = 'writing';
     let id = '';
+    const key = currentSendKey();
+    const announce = () => {
+      state = 'waiting';
+      id = `${Date.now().toString(36)}-${++this.pendingSendSeq}`;
+      const pending: PendingSend = {
+        id,
+        target,
+        kind,
+        text,
+        at: new Date().toISOString(),
+        ...(key ? { key } : {}),
+      };
+      this.pendingSends.set(id, pending);
+      if (sentTo) this.pendingSentTo.set(id, sentTo);
+      this.publish({ type: 'send-pending', target: this.serverTarget(), pending });
+    };
+    if (key && !this.disposed) announce();
     const end = (sent: boolean) => {
       if (state === 'over') return;
       const waited = state === 'waiting';
@@ -6128,12 +6148,7 @@ export class IrcConnection {
     return {
       wrote: () => {
         if (state !== 'writing' || this.disposed) return;
-        state = 'waiting';
-        id = `${Date.now().toString(36)}-${++this.pendingSendSeq}`;
-        const pending: PendingSend = { id, target, kind, text, at: new Date().toISOString() };
-        this.pendingSends.set(id, pending);
-        if (sentTo) this.pendingSentTo.set(id, sentTo);
-        this.publish({ type: 'send-pending', target: this.serverTarget(), pending });
+        announce();
       },
       sent: () => end(true),
       dropped: () => end(false),

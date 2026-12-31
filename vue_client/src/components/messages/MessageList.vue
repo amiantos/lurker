@@ -427,6 +427,14 @@
                 :self-color="selfColor"
                 :network-id="buffer?.networkId ?? null"
             /></span>
+            <span v-if="row.m?.notSent" class="not-sent"
+              >{{ notSentCaption(row.m.notSent) }}
+              <button type="button" class="not-sent-act" @click.stop="retryLine(row.m)">
+                Retry</button
+              ><button type="button" class="not-sent-act" @click.stop="discardLine(row.m)">
+                Discard
+              </button></span
+            >
           </span>
           <div
             v-if="active && eligibleForActions(row.m)"
@@ -465,7 +473,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount, provide } from 'vue';
 import type { CSSProperties, ComponentPublicInstance, ComputedRef } from 'vue';
-import { useNetworksStore, type AwayState } from '../../stores/networks.js';
+import { useNetworksStore, type AwayState, type PendingSend } from '../../stores/networks.js';
 import {
   ignoresClear,
   MAX_PER_BUFFER,
@@ -479,7 +487,8 @@ import { useRedactionsStore } from '../../stores/redactions.js';
 import { redactionLabel } from '../../../../shared/redaction.js';
 import { useRelayBotsStore } from '../../stores/relayBots.js';
 import { socketSend } from '../../composables/useSocket.js';
-import { outboxHeld } from '../../lib/outbox.js';
+import { notSentCaption, outboxHeld } from '../../lib/outbox.js';
+import { discardOutboxLine, retryOutboxLine } from '../../composables/useSocket.js';
 import { useNickColors } from '../../composables/useNickColors.js';
 import { useViewport } from '../../composables/useViewport.js';
 import {
@@ -553,7 +562,9 @@ import {
   CopyIcon,
   IdCardIcon,
   MessageSquareReplyIcon,
+  RotateCwIcon,
   SatelliteDishIcon,
+  TrashIcon,
 } from '@lucide/vue';
 import {
   useRenderRows,
@@ -959,9 +970,9 @@ const messages = computed(() =>
   pendingRows.value.length ? [...stored.value, ...pendingRows.value] : stored.value,
 );
 
-// Messages the network's send queue still holds (#1326), then the lines this
-// tab holds for a socket that is down, as id-less rows at the foot of the
-// list. Not under a detached slice: they belong after the live tail.
+// Messages the network's send queue still holds (#1326), then the lines in
+// this tab's outbox, as id-less rows at the foot of the list. The outbox stops
+// showing a line once the server has announced it as its own. Not under a detached slice: they belong after the live tail.
 const NO_PENDING: ChatMessage[] = [];
 const pendingRowCache = new Map<string, ChatMessage>();
 const pendingRows = computed((): ChatMessage[] => {
@@ -976,17 +987,21 @@ const pendingRows = computed((): ChatMessage[] => {
   const nick = networks.states[networkId]?.nick ?? '';
   const rows: ChatMessage[] = [];
   const seen = new Set<string>();
-  const held = [
+  const held: Array<PendingSend & { outboxId?: string; failed?: string }> = [
     ...(queued ?? []),
     ...unsent
       .filter((line) => line.networkId === networkId)
-      .map((line) => ({ ...line, kind: line.kind === 'message' ? 'privmsg' : line.kind })),
+      .map((line) => ({
+        ...line,
+        kind: line.kind === 'message' ? ('privmsg' as const) : line.kind,
+        outboxId: line.id,
+      })),
   ];
   for (const p of held) {
     if (buffers.findByTarget(networkId, p.target) !== b) continue;
     // One object per held message, so its row is not rebuilt each time
     // something else about the network changes.
-    const key = `${networks.activeKey}|${p.id}|${nick}`;
+    const key = `${networks.activeKey}|${p.id}|${nick}|${p.failed ?? ''}`;
     seen.add(key);
     let row = pendingRowCache.get(key);
     if (!row) {
@@ -998,7 +1013,9 @@ const pendingRows = computed((): ChatMessage[] => {
         text: p.text,
         time: p.at ?? new Date().toISOString(),
         self: true,
-        pending: true,
+        pending: !p.failed,
+        ...(p.outboxId ? { outboxId: p.outboxId } : {}),
+        ...(p.failed ? { notSent: p.failed } : {}),
       };
       pendingRowCache.set(key, row);
     }
@@ -1344,6 +1361,10 @@ function onMessageRowClick(e: MouseEvent, m: ChatMessage | undefined | null): vo
     }
     return;
   }
+  if (m?.outboxId) {
+    openOutboxMenu(e, m, e.currentTarget as Element);
+    return;
+  }
   if (!eligibleForActions(m)) return;
   // A click on a link follows the link. Nick clicks never reach here: NickRef
   // stops propagation.
@@ -1417,7 +1438,32 @@ function onListContextMenu(e: MouseEvent): void {
   );
   nickRightClick = false;
 }
+// A line still in the outbox has no id and none of a message's actions. It
+// can be dropped, and sent again once it has failed.
+function retryLine(m: ChatMessage | undefined | null): void {
+  if (m?.outboxId) retryOutboxLine(m.outboxId);
+}
+function discardLine(m: ChatMessage | undefined | null): void {
+  if (m?.outboxId) discardOutboxLine(m.outboxId);
+}
+function openOutboxMenu(e: MouseEvent, m: ChatMessage, triggerEl: Element | null = null): void {
+  contextMenu.open(
+    [
+      ...(m.notSent ? [{ label: 'Retry', icon: RotateCwIcon, onClick: () => retryLine(m) }] : []),
+      { label: 'Discard', icon: TrashIcon, onClick: () => discardLine(m) },
+    ],
+    e.clientX,
+    e.clientY,
+    triggerEl,
+  );
+}
+
 function onMessageRowContextMenu(e: MouseEvent, m: ChatMessage | undefined | null): void {
+  if (!browserMenu && m?.outboxId) {
+    e.preventDefault();
+    openOutboxMenu(e, m);
+    return;
+  }
   if (browserMenu || !eligibleForActions(m)) return;
   e.preventDefault();
   // The right click itself selected a word, which would stay lit behind the menu.
@@ -2914,6 +2960,24 @@ watch(
 /* Held in the network's send queue, not sent yet (#1326). */
 .line.pending {
   opacity: 0.5;
+}
+/* Under a line the server would not take. */
+.not-sent {
+  display: block;
+  color: var(--bad);
+}
+.not-sent-act {
+  background: none;
+  border: none;
+  color: var(--fg-muted);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+  padding: 0;
+  margin-left: 1ch;
+}
+.not-sent-act:hover {
+  color: var(--accent);
 }
 /* The row whose tap-opened action menu is open. Authored without `:hover` so
    it survives the build's hover gating (#115) and shows on touch (#392). */

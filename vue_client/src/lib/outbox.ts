@@ -1,10 +1,11 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// Chat lines the server has not answered for. A line typed while the socket is
-// down, or sent into one that died before its ack, is held here and sent again
-// on the next socket under the same idempotency key, which the server answers
-// without sending the line twice.
+// Chat lines the server has not answered for. Each is shown in its buffer from
+// the keypress. One typed while the socket is down, or sent into a socket that
+// died before its ack, is sent again on the next socket under the same
+// idempotency key, which the server answers without sending the line twice.
+// One the server refuses stays, for the user to send again or drop.
 
 import { shallowRef, type ShallowRef } from 'vue';
 import { makeClientId } from '../utils/clientId.js';
@@ -14,9 +15,12 @@ export interface OutboxResult {
   ok: boolean;
   error?: string;
   data?: unknown;
+  // Its buffer shows what became of the line: nothing to report, and nothing
+  // to hand back to the input.
+  quiet?: boolean;
 }
 
-// A held line as its buffer shows it.
+// A line as its buffer shows it.
 export interface HeldLine {
   id: string;
   networkId: number;
@@ -27,14 +31,29 @@ export interface HeldLine {
   // It was on a socket that was lost before the ack, so the server may have
   // taken it: dropping it here does not unsend it.
   mayHaveGone: boolean;
+  // Why the server would not take it. Unset while it waits.
+  failed?: string;
 }
 
-// The lines the app's outbox holds, for the buffers that show them as pending
+// The lines in the app's outbox, for the buffers that show them as pending
 // rows. Here and not on the socket module, so a view reads it without the socket.
 export const outboxHeld = shallowRef<HeldLine[]>([]);
 
-// What a line dropped by /flushq settles with: not a failure to report.
+// What a line the user dropped settles with: not a failure to report.
 export const OUTBOX_FLUSHED = 'flushed';
+
+// A failed row's caption.
+export function notSentCaption(error: string): string {
+  const why =
+    error === 'not-connected'
+      ? 'network offline'
+      : error === 'disconnected'
+        ? 'connection lost'
+        : error === 'timeout'
+          ? 'no answer'
+          : '';
+  return why ? `Not sent: ${why}` : 'Not sent';
+}
 
 interface Entry {
   clientId: string;
@@ -42,8 +61,16 @@ interface Entry {
   resolve: (result: OutboxResult) => void;
   timeoutMs: number;
   timer: ReturnType<typeof setTimeout> | null;
-  // 'held' waits for a socket; 'sent' waits for its ack.
-  state: 'held' | 'sent';
+  // 'held' waits for a socket; 'sent' waits for its ack; 'failed' waits for
+  // the user.
+  state: 'held' | 'sent' | 'failed';
+  error?: string;
+  // The sender has had its answer; a line that failed and was kept gives none
+  // when sent again.
+  answered: boolean;
+  // The server has announced it as a pending send of its own (`send-pending`
+  // with this key), and shows it from there on.
+  taken: boolean;
   // The pong that settles a late ack, as a count of the socket's pongs. Null
   // until the ack is late and the ping has gone.
   pongDue: number | null;
@@ -63,6 +90,9 @@ export interface OutboxSocket {
   // Whether the line's IRC network can take it. 'down' holds the line: the
   // server is back before its networks are. 'gone' fails it.
   network(networkId: number): 'up' | 'down' | 'gone';
+  // Whether there is a buffer to show the line in. A line that fails with
+  // none is handed back to its sender.
+  hasRow(networkId: number, target: string): boolean;
 }
 
 // A line that takes its socket down with it (a frame over the server's size
@@ -91,17 +121,17 @@ export function createOutbox(
   let ready = false;
 
   function publish(): void {
-    const next = entries
-      .filter((entry) => entry.state === 'held')
-      .map((entry): HeldLine => ({
-        id: entry.clientId,
-        networkId: Number(entry.wire.networkId),
-        target: String(entry.wire.target ?? ''),
-        kind: KINDS[String(entry.wire.type)] ?? 'message',
-        text: String(entry.wire.text ?? ''),
-        at: entry.at,
-        mayHaveGone: entry.lost > 0,
-      }));
+    const shown = entries.filter((entry) => !entry.taken);
+    const next = shown.map((entry): HeldLine => ({
+      id: entry.clientId,
+      networkId: Number(entry.wire.networkId),
+      target: String(entry.wire.target ?? ''),
+      kind: KINDS[String(entry.wire.type)] ?? 'message',
+      text: String(entry.wire.text ?? ''),
+      at: entry.at,
+      mayHaveGone: entry.lost > 0 || entry.state === 'sent',
+      ...(entry.state === 'failed' ? { failed: entry.error ?? 'unknown' } : {}),
+    }));
     if (next.length || held.value.length) held.value = next;
   }
 
@@ -110,10 +140,30 @@ export function createOutbox(
     entry.timer = null;
   }
 
+  function answer(entry: Entry, result: OutboxResult): void {
+    if (entry.answered) return;
+    entry.answered = true;
+    entry.resolve(result);
+  }
+
   function settle(entry: Entry, result: OutboxResult): void {
     stopTimer(entry);
     entries = entries.filter((other) => other !== entry);
-    entry.resolve(result);
+    answer(entry, result);
+  }
+
+  // Not taken. It stays in its buffer as a failed row, where there is one.
+  function fail(entry: Entry, error: string): void {
+    const wire = entry.wire;
+    if (!socket.hasRow(Number(wire.networkId), String(wire.target ?? ''))) {
+      settle(entry, { ok: false, error });
+      return;
+    }
+    stopTimer(entry);
+    entry.state = 'failed';
+    entry.taken = false;
+    entry.error = error;
+    answer(entry, { ok: false, error, quiet: true });
   }
 
   // The ack is late. A dead socket and a slow server look the same from here,
@@ -131,7 +181,7 @@ export function createOutbox(
       entry.timer = setTimeout(() => ackLate(entry), VERDICT_POLL_MS);
       return;
     }
-    settle(entry, { ok: false, error: 'timeout' });
+    fail(entry, 'timeout');
     publish();
     pump();
   }
@@ -158,7 +208,7 @@ export function createOutbox(
   function pump(): void {
     if (!ready || !entries.some((entry) => entry.state === 'held')) return;
     for (const entry of entries.filter((other) => other.state === 'held')) {
-      if (networkOf(entry) === 'gone') settle(entry, { ok: false, error: 'unknown-network' });
+      if (networkOf(entry) === 'gone') fail(entry, 'unknown-network');
     }
     if (!entries.some((entry) => entry.state === 'sent')) {
       const head = entries.find((entry) => entry.state === 'held' && networkOf(entry) === 'up');
@@ -176,6 +226,8 @@ export function createOutbox(
         timeoutMs,
         timer: null,
         state: 'held',
+        answered: false,
+        taken: false,
         pongDue: null,
         lost: 0,
         at: new Date().toISOString(),
@@ -196,7 +248,8 @@ export function createOutbox(
     if (!entry) return false;
     // An answer to a line now held is from a socket since replaced.
     if (entry.state !== 'sent') return true;
-    settle(entry, result);
+    if (result.ok) settle(entry, result);
+    else fail(entry, result.error ?? 'unknown');
     publish();
     pump();
     return true;
@@ -210,7 +263,7 @@ export function createOutbox(
       if (entry.state !== 'sent') continue;
       entry.state = 'held';
       entry.lost += 1;
-      if (entry.lost >= MAX_SOCKETS_LOST) settle(entry, { ok: false, error: 'disconnected' });
+      if (entry.lost >= MAX_SOCKETS_LOST) fail(entry, 'disconnected');
     }
     publish();
   }
@@ -233,9 +286,42 @@ export function createOutbox(
     entries = [];
     for (const entry of dropped) {
       stopTimer(entry);
-      entry.resolve({ ok: false, error });
+      answer(entry, { ok: false, error });
     }
     publish();
+  }
+
+  // The server has the line and shows it as its own pending row, which ends
+  // when the line's row lands. Showing it here too would be a second row, and
+  // one that outlived the first by the time the ack takes to arrive.
+  function taken(key: unknown): void {
+    const entry = entries.find((other) => other.clientId === key);
+    if (!entry || entry.taken || entry.state === 'failed') return;
+    entry.taken = true;
+    publish();
+  }
+
+  // The user sends a failed line again, under the key it had: a refusal is
+  // not remembered by the server.
+  function retry(id: string): void {
+    const entry = entries.find((other) => other.clientId === id);
+    if (!entry || entry.state !== 'failed') return;
+    entry.state = 'held';
+    entry.error = undefined;
+    entry.lost = 0;
+    publish();
+    pump();
+  }
+
+  // The user drops one line, which is returned.
+  function discard(id: string): HeldLine | null {
+    const line = held.value.find((other) => other.id === id) ?? null;
+    const entry = entries.find((other) => other.clientId === id);
+    if (!entry) return null;
+    settle(entry, { ok: false, error: OUTBOX_FLUSHED, quiet: true });
+    publish();
+    pump();
+    return line;
   }
 
   // /flushq: the held lines of one network, which are returned.
@@ -243,11 +329,23 @@ export function createOutbox(
     const dropped = held.value.filter((line) => line.networkId === networkId);
     for (const line of dropped) {
       const entry = entries.find((other) => other.clientId === line.id);
-      if (entry) settle(entry, { ok: false, error: OUTBOX_FLUSHED });
+      if (entry) settle(entry, { ok: false, error: OUTBOX_FLUSHED, quiet: true });
     }
     publish();
     return dropped;
   }
 
-  return { held, submit, handleAck, socketLost, socketReady, kick, dropAll, flush };
+  return {
+    held,
+    submit,
+    handleAck,
+    socketLost,
+    socketReady,
+    kick,
+    dropAll,
+    flush,
+    retry,
+    discard,
+    taken,
+  };
 }

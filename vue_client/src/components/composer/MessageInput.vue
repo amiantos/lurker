@@ -219,7 +219,6 @@ import {
 import { insertWithPadding } from '../../utils/insertAtCaret.js';
 import { useChanlistStore } from '../../stores/chanlist.js';
 import { socketSend, socketSendWithAck } from '../../composables/useSocket.js';
-import { OUTBOX_FLUSHED } from '../../lib/outbox.js';
 import { requestScrollToBottom } from '../../composables/useScrollState.js';
 import { setComposingState } from '../../composables/useComposing.js';
 import {
@@ -2356,8 +2355,6 @@ function restoreFailedSend(networkId: number, target: string, raw: string): void
 }
 
 function toastSendFailure(error: string, body: string): void {
-  // Dropped by /flushq: its buffer says so, and nothing failed.
-  if (error === OUTBOX_FLUSHED) return;
   const title =
     error === 'disconnected'
       ? 'Disconnected — message not sent'
@@ -2566,8 +2563,9 @@ async function submit() {
       // The line comes back only when none of it went out: a half-delivered
       // alias, typed again, would say the delivered half twice.
       const whole = acks.every((ack) => !ack.origin.partial);
-      const flushed = results.some((result) => result.error === OUTBOX_FLUSHED);
-      if (whole && !flushed && results.every((result) => !result.ok)) {
+      // A line its buffer answers for is not handed back.
+      const quiet = results.some((result) => result.quiet);
+      if (whole && !quiet && results.every((result) => !result.ok)) {
         const { origin } = acks[0];
         restoreFailedSend(origin.networkId, origin.target, origin.line);
       }
@@ -2613,8 +2611,8 @@ async function submit() {
   clearInactivityTimer();
   commitInput(raw, networkId, target, { isChatMessage: true, reply: taken?.reply ?? null });
   const result = await pending;
-  // A line the user dropped with /flushq is not handed back.
-  if (!result.ok && result.error !== OUTBOX_FLUSHED) {
+  // A failed or dropped line its buffer shows is not handed back.
+  if (!result.ok && !result.quiet) {
     toastSendFailure(result.error ?? 'unknown', raw);
     restoreFailedSend(networkId, target, raw);
     giveBackReply(taken);

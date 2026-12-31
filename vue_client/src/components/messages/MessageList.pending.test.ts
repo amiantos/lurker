@@ -12,11 +12,14 @@ import { useNetworksStore } from '../../stores/networks.js';
 import { useBuffersStore } from '../../stores/buffers.js';
 import { announced } from '../../test-utils/announceBuffers.js';
 import { outboxHeld, type HeldLine } from '../../lib/outbox.js';
+import { discardOutboxLine, retryOutboxLine } from '../../composables/useSocket.js';
 
 vi.mock('../../composables/useSocket.js', () => ({
   socketSend: vi.fn<() => boolean>(() => true),
   socketSendWithAck: vi.fn<() => null>(() => null),
   onSocketOpen: vi.fn<() => () => void>(() => () => {}),
+  retryOutboxLine: vi.fn<(id: string) => void>(),
+  discardOutboxLine: vi.fn<(id: string) => null>(() => null),
 }));
 
 let wrapper: VueWrapper | null = null;
@@ -164,6 +167,27 @@ describe('MessageList — a line held for the socket', () => {
     outboxHeld.value = [];
     await w.vm.$nextTick();
     expect(pendingTexts(w)).toHaveLength(1);
+  });
+
+  it('a line the server would not take is not dimmed, says so, and can be sent again or dropped', async () => {
+    const { w } = enter();
+    outboxHeld.value = [{ ...unsent('x', '#chan', 'refused'), failed: 'not-connected' }];
+    await w.vm.$nextTick();
+    expect(pendingTexts(w)).toHaveLength(0);
+    const note = w.find('.not-sent');
+    expect(note.text()).toContain('Not sent: network offline');
+    const [retry, discard] = note.findAll('button');
+    await retry!.trigger('click');
+    expect(retryOutboxLine).toHaveBeenCalledWith('x');
+    await discard!.trigger('click');
+    expect(discardOutboxLine).toHaveBeenCalledWith('x');
+  });
+
+  it('a line that is only waiting has no buttons', async () => {
+    const { w } = enter();
+    outboxHeld.value = [unsent('x', '#chan', 'waiting')];
+    await w.vm.$nextTick();
+    expect(w.find('.not-sent').exists()).toBe(false);
   });
 
   it('shows with nothing in the send queue', async () => {

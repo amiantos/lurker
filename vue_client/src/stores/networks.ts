@@ -88,6 +88,8 @@ export interface PendingSend {
   text: string;
   /** ISO 8601. */
   at?: string;
+  /** The idempotency key it was sent under (2.10.0). */
+  key?: string;
 }
 
 export interface NetworkState {
@@ -583,6 +585,7 @@ export const useNetworksStore = defineStore('networks', {
             kind: pending.kind,
             text: String(pending.text ?? ''),
             at: pending.at,
+            ...(typeof pending.key === 'string' ? { key: pending.key } : {}),
           },
         ],
       };

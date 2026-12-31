@@ -127,7 +127,7 @@ describe('the composer and the outbox', () => {
 
   it('a line dropped by /flushq is not reported as a failure, and is not handed back', async () => {
     vi.mocked(socketSendWithAck).mockReturnValue(
-      Promise.resolve({ ok: false, error: OUTBOX_FLUSHED }),
+      Promise.resolve({ ok: false, error: OUTBOX_FLUSHED, quiet: true }),
     );
     const el = await composer();
     await submit(el, 'never mind');
@@ -135,9 +135,29 @@ describe('the composer and the outbox', () => {
     expect(el.value).toBe('');
   });
 
+  it('a line that failed and stays in its buffer is not reported or handed back either', async () => {
+    vi.mocked(socketSendWithAck).mockReturnValue(
+      Promise.resolve({ ok: false, error: 'not-connected', quiet: true }),
+    );
+    const el = await composer();
+    await submit(el, 'kept in its row');
+    expect(useToastsStore().items).toEqual([]);
+    expect(el.value).toBe('');
+  });
+
+  it('a line that failed with no row to show it is reported and handed back', async () => {
+    vi.mocked(socketSendWithAck).mockReturnValue(
+      Promise.resolve({ ok: false, error: 'not-connected' }),
+    );
+    const el = await composer();
+    await submit(el, 'nowhere to show');
+    expect(useToastsStore().items).toHaveLength(1);
+    expect(el.value).toBe('nowhere to show');
+  });
+
   it('nor is one sent by a command', async () => {
     vi.mocked(socketSendWithAck).mockReturnValue(
-      Promise.resolve({ ok: false, error: OUTBOX_FLUSHED }),
+      Promise.resolve({ ok: false, error: OUTBOX_FLUSHED, quiet: true }),
     );
     const el = await composer();
     await submit(el, '/me waves');

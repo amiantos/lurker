@@ -65,6 +65,8 @@ export interface PendingSend {
   text: string;
   /** When the user sent it (ISO 8601). */
   at: string;
+  /** The idempotency key it was sent under, when it had one. */
+  key?: string;
 }
 
 export interface IrcEvent {
