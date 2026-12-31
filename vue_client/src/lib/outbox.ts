@@ -3,8 +3,8 @@
 
 // Chat lines the server has not answered for. A line typed while the socket is
 // down, or sent into one that died before its ack, is held here and sent again
-// on the next socket under the same clientId, which the server answers without
-// sending the line twice.
+// on the next socket under the same idempotency key, which the server answers
+// without sending the line twice.
 
 import { shallowRef, type ShallowRef } from 'vue';
 import { makeClientId } from '../utils/clientId.js';
@@ -40,8 +40,11 @@ interface Entry {
   timer: ReturnType<typeof setTimeout> | null;
   // 'held' waits for a socket; 'sent' waits for its ack.
   state: 'held' | 'sent';
-  // The ack was late once and the socket has been asked whether it is alive.
-  probed: boolean;
+  // How many inbound frames the socket had seen when the ack was late and the
+  // socket was asked whether it is alive. Null until then.
+  framesAtProbe: number | null;
+  // Sockets lost with this line on them and unanswered.
+  lost: number;
   at: string;
 }
 
@@ -50,9 +53,17 @@ export interface OutboxSocket {
   send(wire: Record<string, unknown>): boolean;
   // Asks the socket whether it is alive, if nothing is asking already.
   probe(): void;
-  // Whether that question is still unanswered.
-  probeUnanswered(): boolean;
+  // How many frames have come in, on any socket. One more than before is the
+  // only proof a socket is alive: a probe gives no verdict from a hidden page.
+  inboundFrames(): number;
+  // Whether the line's IRC network can take it. 'down' holds the line: the
+  // server is back before its networks are. 'gone' fails it.
+  network(networkId: number): 'up' | 'down' | 'gone';
 }
+
+// A line that takes its socket down with it (a frame over the server's size
+// limit) would do so on every socket after. This many and it fails.
+const MAX_SOCKETS_LOST = 3;
 
 const KINDS: Record<string, HeldLine['kind']> = {
   send: 'message',
@@ -101,15 +112,16 @@ export function createOutbox(
   }
 
   // The ack is late. A dead socket and a slow server look the same from here,
-  // so the socket is asked, and the line waits for the answer: held if the
-  // socket is replaced (socketLost), failed if it turns out to be alive.
+  // so the socket is asked, and the line waits: held if the socket is replaced
+  // (socketLost), failed once a frame shows the socket is alive. However long
+  // that takes: a hidden page learns neither until it is back on screen.
   function ackLate(entry: Entry): void {
     entry.timer = null;
-    if (!entry.probed) {
-      entry.probed = true;
+    if (entry.framesAtProbe === null) {
+      entry.framesAtProbe = socket.inboundFrames();
       socket.probe();
     }
-    if (socket.probeUnanswered()) {
+    if (socket.inboundFrames() === entry.framesAtProbe) {
       entry.timer = setTimeout(() => ackLate(entry), VERDICT_POLL_MS);
       return;
     }
@@ -124,17 +136,26 @@ export function createOutbox(
       return;
     }
     entry.state = 'sent';
-    entry.probed = false;
+    entry.framesAtProbe = null;
     entry.timer = setTimeout(() => ackLate(entry), entry.timeoutMs);
   }
 
   // Held lines go one at a time, each after the last was answered: in order,
   // and without a burst the server's flood control would close the socket on.
+  // A line for a network that is down waits without holding up the others.
   function pump(): void {
-    if (!ready || entries.some((entry) => entry.state === 'sent')) return;
-    const head = entries.find((entry) => entry.state === 'held');
-    if (!head) return;
-    transmit(head);
+    if (!ready || !entries.some((entry) => entry.state === 'held')) return;
+    for (const entry of entries.filter((other) => other.state === 'held')) {
+      if (socket.network(Number(entry.wire.networkId)) === 'gone') {
+        settle(entry, { ok: false, error: 'unknown-network' });
+      }
+    }
+    if (!entries.some((entry) => entry.state === 'sent')) {
+      const head = entries.find(
+        (entry) => entry.state === 'held' && socket.network(Number(entry.wire.networkId)) === 'up',
+      );
+      if (head) transmit(head);
+    }
     publish();
   }
 
@@ -147,10 +168,12 @@ export function createOutbox(
         timeoutMs,
         timer: null,
         state: 'held',
-        probed: false,
+        framesAtProbe: null,
+        lost: 0,
         at: new Date().toISOString(),
       };
-      entry.wire = { ...payload, clientId: entry.clientId };
+      // The key is what lets the server tell a resend from another line.
+      entry.wire = { ...payload, clientId: entry.clientId, idempotencyKey: entry.clientId };
       const waiting = entries.some((other) => other.state === 'held');
       entries.push(entry);
       // Nothing held: it goes at once, alongside any line still unanswered.
@@ -173,16 +196,26 @@ export function createOutbox(
 
   function socketLost(): void {
     ready = false;
+    // settle() replaces the array, so this one is safe to walk.
     for (const entry of entries) {
       stopTimer(entry);
+      if (entry.state !== 'sent') continue;
       entry.state = 'held';
+      entry.lost += 1;
+      if (entry.lost >= MAX_SOCKETS_LOST) settle(entry, { ok: false, error: 'disconnected' });
     }
     publish();
   }
 
+  // The socket has its snapshot: what it says of each network is current.
   function socketReady(): void {
     ready = true;
     pump();
+  }
+
+  // Something changed that a held line may have been waiting on.
+  function kick(): void {
+    if (held.value.length) pump();
   }
 
   // The session is over: nothing will send these.
@@ -208,5 +241,5 @@ export function createOutbox(
     return dropped;
   }
 
-  return { held, submit, handleAck, socketLost, socketReady, dropAll, flush };
+  return { held, submit, handleAck, socketLost, socketReady, kick, dropAll, flush };
 }

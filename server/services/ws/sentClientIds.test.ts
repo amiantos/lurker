@@ -22,7 +22,14 @@ describe('sentClientIds', () => {
     expect(wasSent(1, 'young', SENT_CLIENT_ID_TTL_MS)).toBe(true);
   });
 
-  it('does not store what is not a clientId of ours', () => {
+  it('keeps a user’s newest keys when there are too many', () => {
+    for (const key of ['a', 'b', 'c']) noteSent(1, key, 0, 2);
+    expect(wasSent(1, 'a', 1)).toBe(false);
+    expect(wasSent(1, 'b', 1)).toBe(true);
+    expect(wasSent(1, 'c', 1)).toBe(true);
+  });
+
+  it('does not store what is not a key of ours', () => {
     noteSent(1, '', 0);
     noteSent(1, 42, 0);
     noteSent(1, 'x'.repeat(129), 0);

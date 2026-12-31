@@ -554,7 +554,28 @@ export function useSlashCommands(host: SlashCommandHost) {
   // Runs an alias's commands from `from`. A `/wait` hands the rest to a timer.
   // Returns the index of the command whose send failed, which ends the run, or -1.
   // `typed` is the alias line as typed, to fill in again after a wait.
+  // An alias run stops at the first command the socket refuses, and its typed
+  // line stays in the composer to be run again. A chat line held for a socket
+  // that is down would go out later all the same, and again on that second
+  // run, so inside a run nothing is held.
+  let aliasRunning = 0;
   function runAliasLines(
+    name: string,
+    typed: string,
+    lines: string[],
+    from: number,
+    networkId: number | null,
+    target: string,
+  ): number {
+    aliasRunning += 1;
+    try {
+      return runAliasLinesNow(name, typed, lines, from, networkId, target);
+    } finally {
+      aliasRunning -= 1;
+    }
+  }
+
+  function runAliasLinesNow(
     name: string,
     typed: string,
     lines: string[],
@@ -668,7 +689,9 @@ export function useSlashCommands(host: SlashCommandHost) {
     body: string,
     origin?: CommandOrigin,
   ): boolean {
-    const pending = socketSendWithAck(payload);
+    const pending = aliasRunning
+      ? socketSendWithAck(payload, { hold: false })
+      : socketSendWithAck(payload);
     if (!pending) {
       toastSendFailure('disconnected', body);
       return false;

@@ -24,10 +24,11 @@ import {
 import { rejectField } from './replies.js';
 import { noteSent, wasSent } from './sentClientIds.js';
 
-// A chat line sent again under a clientId already taken: the client lost its
-// socket before the ack (sentClientIds.ts). Answered as it was, and not sent.
+// A chat line sent again under an idempotency key already taken: the client
+// lost its socket before the ack (sentClientIds.ts). Answered as it was, and
+// not sent.
 function answerRepeat(ws: LurkerWebSocket, userId: number, msg: WsPayload): boolean {
-  if (!wasSent(userId, msg.clientId)) return false;
+  if (!wasSent(userId, msg.idempotencyKey)) return false;
   send(ws, { kind: 'send-result', clientId: msg.clientId, ok: true });
   return true;
 }
@@ -54,7 +55,7 @@ export function onSend(ws: LurkerWebSocket, user: User, msg: WsPayload): void {
     result = { ok: false, error: (err as NodeJS.ErrnoException).code || 'error' };
   }
   // Only a line that was taken: a refusal is the client's to try again.
-  if (result.ok) noteSent(userId, msg.clientId);
+  if (result.ok) noteSent(userId, msg.idempotencyKey);
   if (msg.clientId) {
     send(ws, {
       kind: 'send-result',
@@ -86,7 +87,7 @@ export function onNotice(ws: LurkerWebSocket, user: User, msg: WsPayload): void 
     result = { ok: false, error: (err as NodeJS.ErrnoException).code || 'error' };
   }
   // Only a line that was taken: a refusal is the client's to try again.
-  if (result.ok) noteSent(userId, msg.clientId);
+  if (result.ok) noteSent(userId, msg.idempotencyKey);
   if (msg.clientId) {
     send(ws, {
       kind: 'send-result',

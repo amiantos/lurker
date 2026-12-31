@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // A client that lost its socket before the ack sends the line again under the
-// same clientId. The server answers it and sends nothing.
+// same idempotency key. The server answers it and sends nothing.
 
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import http from 'http';
@@ -92,7 +92,7 @@ async function ack(frame: Frame, as = userId): Promise<Frame> {
   }
 }
 
-describe('a chat line sent again under the same clientId', () => {
+describe('a chat line sent again under the same idempotency key', () => {
   for (const type of ['send', 'action', 'notice']) {
     it(`${type}: goes out once and is answered twice`, async () => {
       const sent = vi.spyOn(ircManager, type === 'notice' ? 'notice' : 'send');
@@ -101,13 +101,36 @@ describe('a chat line sent again under the same clientId', () => {
       const calls = () =>
         sent.mock.calls.length +
         (type === 'action' ? vi.mocked(ircManager.action).mock.calls.length : 0);
-      const frame = { type, networkId, target: '#chan', text: 'hello', clientId: `c-${type}` };
+      const frame = {
+        type,
+        networkId,
+        target: '#chan',
+        text: 'hello',
+        clientId: `c-${type}`,
+        idempotencyKey: `c-${type}`,
+      };
       expect(await ack(frame)).toMatchObject({ ok: true });
       expect(calls()).toBe(1);
       expect(await ack(frame)).toMatchObject({ ok: true });
       expect(calls()).toBe(1);
     });
   }
+
+  // The native apps count theirs up from 1 on every launch.
+  it('a clientId seen before, with no key, is another line', async () => {
+    const sent = vi.spyOn(ircManager, 'send').mockReturnValue(true as never);
+    const frame = { type: 'send', networkId, target: '#chan', text: 'hello', clientId: 'ios-1' };
+    expect(await ack(frame)).toMatchObject({ ok: true });
+    expect(await ack({ ...frame, text: 'another' })).toMatchObject({ ok: true });
+    expect(sent).toHaveBeenCalledTimes(2);
+  });
+
+  it('the answer to a repeat carries the clientId it came with', async () => {
+    vi.spyOn(ircManager, 'send').mockReturnValue(true as never);
+    const frame = { type: 'send', networkId, target: '#chan', text: 'hello', idempotencyKey: 'k1' };
+    await ack({ ...frame, clientId: 'first' });
+    expect(await ack({ ...frame, clientId: 'second' })).toMatchObject({ ok: true });
+  });
 
   it('a line that was refused is tried again', async () => {
     const sent = vi.spyOn(ircManager, 'send').mockReturnValue(false as never);
@@ -117,6 +140,7 @@ describe('a chat line sent again under the same clientId', () => {
       target: '#chan',
       text: 'hello',
       clientId: 'c-refused',
+      idempotencyKey: 'c-refused',
     };
     expect(await ack(frame)).toMatchObject({ ok: false, error: 'not-connected' });
     sent.mockReturnValue(true as never);
@@ -126,7 +150,14 @@ describe('a chat line sent again under the same clientId', () => {
 
   it('another user’s line under the same clientId is its own', async () => {
     const sent = vi.spyOn(ircManager, 'send').mockReturnValue(true as never);
-    const frame = { type: 'send', networkId, target: '#chan', text: 'hello', clientId: 'c-shared' };
+    const frame = {
+      type: 'send',
+      networkId,
+      target: '#chan',
+      text: 'hello',
+      clientId: 'c-shared',
+      idempotencyKey: 'c-shared',
+    };
     await ack(frame);
     await ack({ ...frame, networkId: otherNetworkId }, otherUserId);
     expect(sent).toHaveBeenCalledTimes(2);

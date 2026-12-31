@@ -92,6 +92,7 @@ import {
 import { outboxHeld } from '../lib/outbox.js';
 import { WS_CLOSE_SESSION_REVOKED } from '../../../shared/wsCloseCodes.js';
 import { useAuthStore } from '../stores/auth.js';
+import { useNetworksStore } from '../stores/networks.js';
 import { announceBuffersOnTouch } from '../test-utils/announceBuffers.js';
 
 const RouteView = defineComponent({
@@ -140,6 +141,10 @@ describe('chat lines across a lost socket', () => {
     void promise!.then((result) => (box.result = result));
     return box;
   }
+  // The snapshot is what says the network is up, and held lines wait for it.
+  function snapshot(ws: FakeWebSocket, state = 'connected'): void {
+    ws.receive({ kind: 'snapshot', networks: [{ networkId: 1, state, channels: [] }] });
+  }
   async function nextSocket(): Promise<FakeWebSocket> {
     const before = sockets.length;
     for (let waited = 0; sockets.length === before && waited < 60_000; waited += 100) {
@@ -151,7 +156,9 @@ describe('chat lines across a lost socket', () => {
   it('a line sent into a dead socket is held, and goes once on the next socket under the same clientId', async () => {
     const ws = await signedInSocket();
     ws.accept();
+    snapshot(ws);
     const a = track(socketSendWithAck(line('hello')));
+    expect(lines(ws)[0]!.idempotencyKey).toBe(lines(ws)[0]!.clientId);
     // No ack and no pong: the socket is replaced 10s after the send.
     await vi.advanceTimersByTimeAsync(10_000);
     expect(connected.value).toBe(false);
@@ -160,8 +167,11 @@ describe('chat lines across a lost socket', () => {
     const next = await nextSocket();
     next.accept();
     next.alive = true;
+    // Not on open: the networks' states are still the last socket's.
+    expect(lines(next)).toHaveLength(0);
+    snapshot(next);
     expect(lines(next)).toHaveLength(1);
-    expect(lines(next)[0]!.clientId).toBe(lines(ws)[0]!.clientId);
+    expect(lines(next)[0]!.idempotencyKey).toBe(lines(ws)[0]!.idempotencyKey);
     expect(outboxHeld.value).toEqual([]);
     next.receive({ kind: 'send-result', clientId: lines(next)[0]!.clientId, ok: true });
     await vi.advanceTimersByTimeAsync(0);
@@ -179,7 +189,32 @@ describe('chat lines across a lost socket', () => {
     ]);
     const next = await nextSocket();
     next.accept();
+    snapshot(next);
     expect(lines(next).map((frame) => frame.text)).toEqual(['typed while down']);
+  });
+
+  // A server just restarted is back before its IRC connections are.
+  it('a held line waits for its network to connect, then goes', async () => {
+    const ws = await signedInSocket();
+    ws.accept();
+    ws.drop();
+    void socketSendWithAck(line('after the restart'));
+    const next = await nextSocket();
+    next.accept();
+    snapshot(next, 'connecting');
+    expect(lines(next)).toHaveLength(0);
+    expect(outboxHeld.value).toHaveLength(1);
+    useNetworksStore().states[1]!.state = 'connected';
+    next.receive({ kind: 'pong' });
+    expect(lines(next).map((frame) => frame.text)).toEqual(['after the restart']);
+  });
+
+  it('a caller that asks not to be held is refused with the socket down', async () => {
+    const ws = await signedInSocket();
+    ws.accept();
+    ws.drop();
+    expect(socketSendWithAck(line('part of an alias'), { hold: false })).toBeNull();
+    expect(outboxHeld.value).toEqual([]);
   });
 
   it('a request that is not a chat line is still refused with the socket down', async () => {
@@ -192,6 +227,7 @@ describe('chat lines across a lost socket', () => {
   it('a slow ack on a socket that answers its ping fails the line, and the socket stays', async () => {
     const ws = await signedInSocket();
     ws.accept();
+    snapshot(ws);
     ws.alive = true;
     const a = track(socketSendWithAck(line('slow')));
     await vi.advanceTimersByTimeAsync(8_300);
@@ -210,6 +246,7 @@ describe('chat lines across a lost socket', () => {
     expect(a.result).toEqual({ ok: false, error: 'flushed' });
     const next = await nextSocket();
     next.accept();
+    snapshot(next);
     expect(lines(next)).toEqual([]);
   });
 
@@ -224,9 +261,28 @@ describe('chat lines across a lost socket', () => {
     expect(outboxHeld.value).toEqual([]);
   });
 
+  it('a line sent into a dead socket from a page then hidden is held, not failed', async () => {
+    const ws = await signedInSocket();
+    ws.accept();
+    snapshot(ws);
+    const a = track(socketSendWithAck(line('then switched tabs')));
+    hidden = true;
+    document.dispatchEvent(new Event('visibilitychange'));
+    // The probe comes due hidden and gives no verdict.
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(a.result).toBeNull();
+    hidden = false;
+    document.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(connected.value).toBe(false);
+    expect(a.result).toBeNull();
+    expect(outboxHeld.value).toHaveLength(1);
+  });
+
   it('a session revoked with a line held fails it', async () => {
     const ws = await signedInSocket();
     ws.accept();
+    snapshot(ws);
     const a = track(socketSendWithAck(line('revoked')));
     vi.stubGlobal('location', { pathname: '/recover/x', assign: vi.fn<() => void>() });
     ws.drop(WS_CLOSE_SESSION_REVOKED);

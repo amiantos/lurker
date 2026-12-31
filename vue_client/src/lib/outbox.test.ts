@@ -8,7 +8,12 @@ type Wire = Record<string, unknown>;
 
 function rig() {
   const sent: Wire[] = [];
-  const state = { open: true, unanswered: false, probes: 0 };
+  const state = {
+    open: true,
+    frames: 0,
+    probes: 0,
+    networks: { 1: 'up', 2: 'up' } as Record<number, 'up' | 'down' | 'gone'>,
+  };
   const outbox = createOutbox({
     send(wire) {
       if (!state.open) return false;
@@ -18,7 +23,8 @@ function rig() {
     probe() {
       state.probes += 1;
     },
-    probeUnanswered: () => state.unanswered,
+    inboundFrames: () => state.frames,
+    network: (networkId) => state.networks[networkId] ?? 'gone',
   });
   const line = (text: string, networkId = 1): Wire => ({
     type: 'send',
@@ -88,15 +94,70 @@ describe('outbox', () => {
     expect(a.result).toEqual({ ok: true });
   });
 
-  it('a line whose socket is lost before the ack is sent again under the same clientId', () => {
+  it('a line whose socket is lost before the ack is sent again under the same key', () => {
     const { outbox, sent, line, heldTexts } = rig();
     outbox.socketReady();
     void outbox.submit(line('a'), 8000);
+    expect(sent[0]!.idempotencyKey).toBe(sent[0]!.clientId);
     outbox.socketLost();
     expect(heldTexts()).toEqual(['a']);
     outbox.socketReady();
     expect(sent).toHaveLength(2);
+    expect(sent[1]!.idempotencyKey).toBe(sent[0]!.idempotencyKey);
     expect(sent[1]!.clientId).toBe(sent[0]!.clientId);
+  });
+
+  it('a line that has lost three sockets from under it fails, and is not sent a fourth time', async () => {
+    const { outbox, sent, line, track } = rig();
+    const a = track(outbox.submit(line('a'), 8000));
+    for (let i = 0; i < 3; i++) {
+      outbox.socketReady();
+      expect(a.result).toBeNull();
+      outbox.socketLost();
+    }
+    await vi.advanceTimersByTimeAsync(0);
+    expect(a.result).toEqual({ ok: false, error: 'disconnected' });
+    outbox.socketReady();
+    expect(sent).toHaveLength(3);
+  });
+
+  it('a line held while the socket was down does not count that against it', async () => {
+    const { outbox, state, line, track } = rig();
+    state.open = false;
+    const a = track(outbox.submit(line('a'), 8000));
+    for (let i = 0; i < 5; i++) outbox.socketLost();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(a.result).toBeNull();
+  });
+
+  it('a line for a network that is down waits for it, and does not hold up another network’s', async () => {
+    const { outbox, sent, state, line, texts, heldTexts } = rig();
+    state.open = false;
+    void outbox.submit(line('a', 1), 8000);
+    void outbox.submit(line('b', 2), 8000);
+    state.open = true;
+    state.networks[1] = 'down';
+    outbox.socketReady();
+    expect(texts()).toEqual(['b']);
+    expect(heldTexts()).toEqual(['a']);
+    outbox.handleAck(sent[0]!.clientId, { ok: true });
+    outbox.kick();
+    expect(texts()).toEqual(['b']);
+    state.networks[1] = 'up';
+    outbox.kick();
+    expect(texts()).toEqual(['b', 'a']);
+  });
+
+  it('a line for a network that is gone fails', async () => {
+    const { outbox, sent, state, line, track } = rig();
+    state.open = false;
+    const a = track(outbox.submit(line('a', 1), 8000));
+    state.open = true;
+    state.networks[1] = 'gone';
+    outbox.socketReady();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(a.result).toEqual({ ok: false, error: 'unknown-network' });
+    expect(sent).toHaveLength(0);
   });
 
   it('held lines go in the order typed, each after the last was answered', () => {
@@ -142,24 +203,26 @@ describe('outbox', () => {
     expect(texts()).toEqual(['a', 'b']);
   });
 
-  it('a late ack on a socket that answers is a timeout, as before', async () => {
+  it('a late ack on a socket that then says something is a timeout, as before', async () => {
     const { outbox, state, line, track } = rig();
     outbox.socketReady();
     const a = track(outbox.submit(line('a'), 8000));
     await vi.advanceTimersByTimeAsync(8000);
     expect(state.probes).toBe(1);
+    expect(a.result).toBeNull();
+    // The pong.
+    state.frames += 1;
+    await vi.advanceTimersByTimeAsync(250);
     expect(a.result).toEqual({ ok: false, error: 'timeout' });
   });
 
-  it('a late ack waits for the verdict on its socket, and the line is held if the socket is replaced', async () => {
-    const { outbox, sent, state, line, track, heldTexts } = rig();
+  it('a late ack waits on a silent socket, and the line is held when the socket is replaced', async () => {
+    const { outbox, sent, line, track, heldTexts } = rig();
     outbox.socketReady();
     const a = track(outbox.submit(line('a'), 8000));
-    state.unanswered = true;
     await vi.advanceTimersByTimeAsync(9900);
     expect(a.result).toBeNull();
     // The probe finds the socket dead.
-    state.unanswered = false;
     outbox.socketLost();
     await vi.advanceTimersByTimeAsync(5000);
     expect(a.result).toBeNull();
@@ -168,16 +231,14 @@ describe('outbox', () => {
     expect(sent).toHaveLength(2);
   });
 
-  it('a late ack whose socket turns out alive fails once the probe is answered', async () => {
+  // A hidden page's probe gives no verdict, so silence alone decides nothing.
+  it('a late ack on a silent socket waits as long as the silence lasts', async () => {
     const { outbox, state, line, track } = rig();
     outbox.socketReady();
     const a = track(outbox.submit(line('a'), 8000));
-    state.unanswered = true;
-    await vi.advanceTimersByTimeAsync(9000);
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
     expect(a.result).toBeNull();
-    state.unanswered = false;
-    await vi.advanceTimersByTimeAsync(250);
-    expect(a.result).toEqual({ ok: false, error: 'timeout' });
+    expect(state.probes).toBe(1);
   });
 
   it('an answer to a line now held is not taken for the resend', async () => {

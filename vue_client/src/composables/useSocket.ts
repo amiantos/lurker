@@ -207,6 +207,9 @@ const HEARTBEAT_MS = 15_000;
 // that a request's probe would not.
 const HEARTBEAT_PROBE_TIMEOUT_MS = 20_000;
 let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+// Every frame in, on any socket. A request whose ack is late reads it to learn
+// whether its socket has said anything since (lib/outbox.ts).
+let inboundFrames = 0;
 
 function stopHeartbeat(): void {
   if (heartbeatTimer) {
@@ -980,6 +983,9 @@ function handleMessage(raw: string): void {
 function dispatchFrame(payload: any): void {
   if (payload.kind === 'snapshot') {
     applySnapshot(payload.networks, payload.globalIgnores || []);
+    // Held lines go now and not on 'open': until this, the networks' states
+    // are the last socket's, and a server just restarted has none connected.
+    outbox.socketReady();
     // Learns how an export that was building when the socket dropped ended.
     void useDataExportStore().resync();
     // A disconnected device missed themes-changed frames. A server older than #1464 sends
@@ -1434,15 +1440,17 @@ function open() {
           /* ignore */
         }
       }
-      outbox.socketReady();
     },
     opts,
   );
   socket.addEventListener(
     'message',
     (ev) => {
+      inboundFrames += 1;
       if (pendingProbe) pendingProbe.answered = true;
       handleMessage(ev.data);
+      // A network that just came up may have lines waiting on it.
+      outbox.kick();
     },
     opts,
   );
@@ -1510,7 +1518,12 @@ const outbox = createOutbox(
       return true;
     },
     probe: () => probeSocket(false),
-    probeUnanswered,
+    inboundFrames: () => inboundFrames,
+    network(networkId) {
+      const state = useNetworksStore().states[networkId];
+      if (!state) return 'gone';
+      return state.state === 'connected' ? 'up' : 'down';
+    },
   },
   outboxHeld,
 );
@@ -1526,11 +1539,14 @@ export function flushOutbox(networkId: number): HeldLine[] {
 //
 // A chat line is never refused while signed in: with the socket down it is
 // held, and its promise settles when the line has gone or been dropped.
+// `hold: false` is for a caller that cannot have part of its work held.
 export function socketSendWithAck(
   payload: Record<string, unknown>,
-  { timeoutMs = ACK_TIMEOUT_MS }: { timeoutMs?: number } = {},
+  { timeoutMs = ACK_TIMEOUT_MS, hold = true }: { timeoutMs?: number; hold?: boolean } = {},
 ): Promise<AckResult> | null {
-  if (isChatLine(payload) && useAuthStore().user) return outbox.submit(payload, timeoutMs);
+  if (hold && isChatLine(payload) && useAuthStore().user) {
+    return outbox.submit(payload, timeoutMs);
+  }
   if (!socket || socket.readyState !== WebSocket.OPEN) return null;
   const clientId = makeClientId();
   const wire = { ...payload, clientId };

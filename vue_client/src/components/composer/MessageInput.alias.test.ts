@@ -234,13 +234,18 @@ describe('running an alias', () => {
     seed([{ name: 'brb', body: '/say be right back, $1' }]);
     vi.mocked(socketSendWithAck).mockReturnValue(Promise.resolve({ ok: true }));
     await run('/brb bob');
-    expect(vi.mocked(socketSendWithAck)).toHaveBeenCalledWith({
-      type: 'send',
-      networkId: 7,
-      target: '#chan',
-      text: 'be right back, bob',
-      markup: 'spoiler',
-    });
+    // Not held for a socket that is down: a run that stops part way leaves
+    // its typed line to be run again, and a held line would then go twice.
+    expect(vi.mocked(socketSendWithAck)).toHaveBeenCalledWith(
+      {
+        type: 'send',
+        networkId: 7,
+        target: '#chan',
+        text: 'be right back, bob',
+        markup: 'spoiler',
+      },
+      { hold: false },
+    );
   });
 
   it('is not run by an escaped slash', async () => {
