@@ -394,6 +394,20 @@ describe('NOTICE placement (chat.notice_buffer)', () => {
     expect(copies(publish)).toEqual([[':server:1', false]]);
   });
 
+  // Set for the network (#1768), it wins over the user's own value there.
+  it("the network's own value wins over the user's", () => {
+    settingsService.update(1, { 'chat.notice_buffer': 'private' });
+    settingsService.updateScoped(1, { networkId: 1 }, { 'chat.notice_buffer': 'server' });
+    const { conn, publish } = harness();
+    ensureBufferOpen(1, 1, 'NetPal');
+    emitNotice(conn, { nick: 'NetPal', target: 'alice', message: 'hi there' });
+    expect(copies(publish)).toEqual([[':server:1', false]]);
+    settingsService.updateScoped(1, { networkId: 1 }, {}, ['chat.notice_buffer']);
+    publish.mockClear();
+    emitNotice(conn, { nick: 'NetPal', target: 'alice', message: 'again' });
+    expect(copies(publish)).toEqual([['NetPal', false]]);
+  });
+
   it('a channel hint still wins', () => {
     settingsService.update(1, { 'chat.notice_buffer': 'server' });
     const { conn, publish } = harness();

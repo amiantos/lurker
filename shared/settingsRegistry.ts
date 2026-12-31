@@ -13,6 +13,9 @@ export type SettingType = 'string' | 'color' | 'secret' | 'int' | 'bool' | 'enum
 /** Decoded form of a stored value. */
 export type SettingValue = string | number | boolean | string[];
 
+/** How narrowly a setting can be set: see BaseOption.scope. */
+export type SettingScopeLevel = 'network' | 'buffer';
+
 /** The clause holds when the effective value of `key` is one of `in`. */
 export interface SettingDependency {
   key: string;
@@ -43,6 +46,12 @@ interface BaseOption {
   // registry default, since it still overrides the active theme's value. The
   // look.theme.* pointer keys must never be themed: the resolver would recurse.
   themed?: boolean;
+
+  // The narrowest place the value can be set apart from the user's own (#1768):
+  // one network, or one buffer (which allows a network too). Absent, the
+  // setting has one value everywhere. Never on a themed key: its fallback is
+  // the active theme, and a scoped value over that has no rule yet.
+  scope?: SettingScopeLevel;
 }
 
 export interface StringOption extends BaseOption {
@@ -513,6 +522,7 @@ export const REGISTRY: readonly SettingOption[] = Object.freeze([
 
   {
     key: 'look.message.layout',
+    scope: 'buffer',
     label: 'Message layout',
     // `layout` is absent from CATEGORIES, as `avatars` is: the Appearance pane
     // draws this key and look.message.avatars as one picker. /set still reaches
@@ -1259,6 +1269,7 @@ export const REGISTRY: readonly SettingOption[] = Object.freeze([
   // consolidation, smart-filter tuning (#666).
   {
     key: 'chat.events',
+    scope: 'buffer',
     label: 'Event filter',
     category: 'events',
     group: 'event-filter',
@@ -1438,6 +1449,7 @@ export const REGISTRY: readonly SettingOption[] = Object.freeze([
   },
   {
     key: 'chat.send_typing_notifications',
+    scope: 'buffer',
     label: 'Send typing notifications',
     category: 'chat',
     group: 'composing',
@@ -1496,6 +1508,7 @@ export const REGISTRY: readonly SettingOption[] = Object.freeze([
 
   {
     key: 'chat.inline_media.enabled',
+    scope: 'buffer',
     requiresFeature: 'linkPreviews',
     label: 'Inline media',
     category: 'chat',
@@ -1511,6 +1524,7 @@ export const REGISTRY: readonly SettingOption[] = Object.freeze([
   },
   {
     key: 'chat.inline_media.hide_urls',
+    scope: 'buffer',
     label: 'Hide inline media URLs',
     category: 'chat',
     group: 'viewing',
@@ -1522,6 +1536,7 @@ export const REGISTRY: readonly SettingOption[] = Object.freeze([
   },
   {
     key: 'chat.link_previews.enabled',
+    scope: 'buffer',
     requiresFeature: 'linkPreviews',
     label: 'Link previews',
     category: 'chat',
@@ -1538,6 +1553,7 @@ export const REGISTRY: readonly SettingOption[] = Object.freeze([
   // where the notice is stored, so every device shows it in the same place.
   {
     key: 'chat.notice_buffer',
+    scope: 'network',
     label: 'Where notices to you appear',
     category: 'chat',
     group: 'notices',
@@ -2184,6 +2200,7 @@ export const REGISTRY: readonly SettingOption[] = Object.freeze([
   // Bundled set ids are in avatarTiles.ts; any other value is an uploaded set's id.
   {
     key: 'look.message.avatars',
+    scope: 'buffer',
     label: 'Show avatars',
     category: 'avatars',
     group: 'sets',

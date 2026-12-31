@@ -259,6 +259,24 @@ export const EXPORT_TABLES = Object.freeze({
     columns: ['user_id', 'key', 'value', 'updated_at'],
   },
 
+  // A value on a server console or the system buffer does not travel: those
+  // buffers are not exported, so the importer drops the row.
+  network_settings: {
+    mode: 'export',
+    scope: 'user_id',
+    section: 'data',
+    fkRekey: { user_id: 'users', network_id: 'networks' },
+    columns: ['user_id', 'network_id', 'key', 'value', 'updated_at'],
+  },
+
+  buffer_settings: {
+    mode: 'export',
+    scope: 'user_id',
+    section: 'data',
+    fkRekey: { user_id: 'users', buffer_id: 'buffers' },
+    columns: ['user_id', 'buffer_id', 'key', 'value', 'updated_at'],
+  },
+
   highlight_rules: {
     mode: 'export',
     scope: 'user_id',
@@ -805,6 +823,8 @@ export const IMPORT_ORDER = Object.freeze([
   // Likewise look.avatars.set (#607).
   'avatar_sets',
   'user_settings',
+  'network_settings',
+  'buffer_settings',
   'ignored_masks',
   'user_nick_notes',
   'user_nick_metadata',

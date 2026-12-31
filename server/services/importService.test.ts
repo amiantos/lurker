@@ -1824,6 +1824,39 @@ describe('buffer_numbers — export/import', () => {
   });
 });
 
+// Settings set for one network or one buffer (#1768).
+describe('scoped settings — export/import', () => {
+  it('round-trips them onto the imported network and buffers, replacing the account’s', async () => {
+    const settingsService = (await import('./settingsService.js')).default;
+    const { getScopedSettings } = await import('../db/scopedSettings.js');
+    const { alice, net } = seedAlice();
+    const general = buffers.getBuffer(alice.id, net.id, '#general')!.id;
+    settingsService.updateScoped(alice.id, { networkId: net.id }, { 'chat.events': 'none' });
+    settingsService.updateScoped(alice.id, { bufferId: general }, { 'chat.events': 'smart' });
+    // On a console, which is not exported: the row is dropped.
+    const server = buffers.ensureServerBuffer(net.id)!.id;
+    settingsService.updateScoped(alice.id, { bufferId: server }, { 'chat.events': 'all' });
+    const buf = await exportToBuffer(alice.id, { includeMessages: false });
+
+    const bob = createUser(`bob_scoped_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
+    const system = buffers.ensureSystemBuffer(bob.id).id;
+    settingsService.updateScoped(bob.id, { bufferId: system }, { 'chat.events': 'none' });
+
+    await importFromZipBuffer(bob.id, buf);
+    const named = db
+      .prepare(
+        `SELECT b.target, s.key, s.value FROM buffer_settings s JOIN buffers b ON b.id = s.buffer_id
+          WHERE s.user_id = ?`,
+      )
+      .all(bob.id);
+    expect(named).toEqual([{ target: '#general', key: 'chat.events', value: '"smart"' }]);
+    const bobNet = db.prepare('SELECT id FROM networks WHERE user_id = ?').get(bob.id) as {
+      id: number;
+    };
+    expect(getScopedSettings(bob.id).networks).toEqual({ [bobNet.id]: { 'chat.events': 'none' } });
+  });
+});
+
 describe('reaction_use — export/import', () => {
   it('round-trips the counts, replacing what the account had', async () => {
     const recent = await import('../db/reactionUse.js');

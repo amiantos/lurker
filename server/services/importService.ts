@@ -985,6 +985,8 @@ export async function importFromZipFile(
         // system.timezone), themes, aliases and categories with unique names,
         // and a number on its system buffer that the archive gives another.
         db.prepare('DELETE FROM user_settings WHERE user_id = ?').run(targetUserId);
+        // A value set on the system buffer, which the import keeps (#1768).
+        db.prepare('DELETE FROM buffer_settings WHERE user_id = ?').run(targetUserId);
         db.prepare('DELETE FROM user_themes WHERE user_id = ?').run(targetUserId);
         db.prepare('DELETE FROM user_aliases WHERE user_id = ?').run(targetUserId);
         db.prepare('DELETE FROM buffer_categories WHERE user_id = ?').run(targetUserId);
