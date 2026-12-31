@@ -42,7 +42,7 @@ describe('timeHandlers', () => {
   it('names a slow handler by its route pattern, never the URL', async () => {
     await request(app({ first: true, afterParsers: true })).get('/api/things/secret-token');
     const line = describeRecentSyncWork();
-    expect(line).toMatch(/^longest handler just before: GET \/api\/things\/:id \(\d+ms\)$/);
+    expect(line).toMatch(/^longest work just before: GET \/api\/things\/:id \(\d+ms\)$/);
     expect(line).not.toContain('secret-token');
   });
 

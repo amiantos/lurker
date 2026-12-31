@@ -71,6 +71,7 @@ import { seedReactionUse } from '../db/seedReactionUse.js';
 import { migrateSmartFilterToEventMode } from '../db/migrateEventMode.js';
 import ignoreRulesService from './rules/ignoreRulesService.js';
 import type { IgnorePatternKind } from '../db/ignoredMasks.js';
+import { timeSyncWork } from './syncWork.js';
 
 // Messages per transaction between event-loop yields. A batch also ends at
 // ImportLimits.messageBatchChars, whichever comes first.
@@ -784,7 +785,7 @@ async function streamMessagesInBatches(
       // The stream ends at an overlong line, whose head arrives as a last line:
       // it is not JSON, and the bound is what the archive broke.
       if (bounded.overflowed()) break;
-      flush(batch);
+      timeSyncWork('import messages', () => flush(batch));
       await yieldToEventLoop();
     }
   } finally {
@@ -833,7 +834,7 @@ function resetImportedData(userId: number): void {
       userId,
     );
   });
-  wipe();
+  timeSyncWork('import wipe', wipe);
 }
 
 export interface ImportResult {
@@ -978,7 +979,7 @@ export async function importFromZipFile(
       }
 
       // Phase A: data.json tables that do not depend on messages.
-      db.transaction(() => {
+      const phaseA = db.transaction(() => {
         // Import replaces, it does not merge. accountIsEmpty only checks
         // networks, so the account can still hold settings (an auto-synced
         // system.timezone), themes, aliases and categories with unique names,
@@ -1024,7 +1025,8 @@ export async function importFromZipFile(
           const values = active === null ? undefined : fonts.get(active);
           if (values) liftFontValues(db, targetUserId, values);
         }
-      })();
+      });
+      timeSyncWork('import tables', phaseA);
 
       // Phase B: messages.ndjson.
       idMaps.messages = new Map();
@@ -1034,7 +1036,7 @@ export async function importFromZipFile(
         : 0;
 
       // Phase C: the tables that hang off messages, then thumbnails.
-      db.transaction(() => {
+      const phaseC = db.transaction(() => {
         for (const table of IMPORT_ORDER) {
           const def = EXPORT_TABLES[table as keyof typeof EXPORT_TABLES] as
             | ExportTableDefFull
@@ -1069,7 +1071,8 @@ export async function importFromZipFile(
         db.prepare(`DELETE FROM user_settings WHERE user_id = ? AND key = 'chat.threads'`).run(
           targetUserId,
         );
-      })();
+      });
+      timeSyncWork('import tables', phaseC);
     } catch (err) {
       resetImportedData(targetUserId);
       if (err instanceof ImportError) throw err;

@@ -110,6 +110,7 @@ import { parseModeSpec, sortByRank, type ModeSpec } from '../../../shared/channe
 import { unixSecondsToIso } from '../../utils/unixTime.js';
 import { wallClockStamp } from '../../utils/timeZone.js';
 import { registerIdent, unregisterIdent, isIdentConfigured } from '../identd.js';
+import { timeIrcEvent } from '../syncWork.js';
 import { EngineLink, engineConfigured, engineConnectionId } from '../engineLink.js';
 import {
   ENGINE_CLOSE,
@@ -1088,7 +1089,9 @@ export class IrcConnection {
     // Not a raw middleware: irc-framework's would catch every handler's exception.
     const on = (event: string, listener: (payload: never) => void): void => {
       c.on(event, (payload: unknown) => {
-        if (!this.disposed) listener(payload as never);
+        if (this.disposed) return;
+        // Timed so a flood that holds the loop is named on the stall line.
+        timeIrcEvent(event, this.network.user_id, () => listener(payload as never));
       });
     };
 

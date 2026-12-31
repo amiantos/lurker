@@ -5,6 +5,7 @@
 // already honors expiry at call time, so this is cleanup only.
 
 import ignoreRulesService from './ignoreRulesService.js';
+import { timeSyncWork } from '../syncWork.js';
 import { fanOutIgnoreList, refreshDmReadState } from '../ws/wsHub.js';
 
 const SWEEP_INTERVAL_MS = 60 * 1000;
@@ -13,7 +14,7 @@ let timer: ReturnType<typeof setInterval> | null = null;
 export function sweepExpiredIgnores(): void {
   let affected: { userId: number; networkId: number | null }[];
   try {
-    affected = ignoreRulesService.sweepExpired();
+    affected = timeSyncWork('ignore sweep', () => ignoreRulesService.sweepExpired());
   } catch (e) {
     console.warn('[ignore] expiry sweep failed:', (e as Error)?.message || e);
     return;

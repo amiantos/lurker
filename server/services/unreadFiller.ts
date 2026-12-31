@@ -6,6 +6,7 @@
 // yields between (better-sqlite3 is synchronous). Progress lives in the
 // buffer's row, so a restart loses nothing.
 
+import { noteSyncWork } from './syncWork.js';
 import {
   dropUnreadFill,
   fillUnreadStep,
@@ -48,6 +49,7 @@ function step(): void {
   // Rest as long as the chunk held the loop, up to MAX_REST_MS, so a fill takes
   // about half of it. A chunk under 1 ms only yields.
   const held = performance.now() - started;
+  noteSyncWork('unread fill', held);
   if (held < 1) setImmediate(step);
   else setTimeout(step, Math.min(held, MAX_REST_MS));
 }
