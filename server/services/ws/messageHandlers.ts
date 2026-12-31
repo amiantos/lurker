@@ -22,10 +22,20 @@ import {
   withBufferId,
 } from './wsHub.js';
 import { rejectField } from './replies.js';
+import { noteSent, wasSent } from './sentClientIds.js';
+
+// A chat line sent again under a clientId already taken: the client lost its
+// socket before the ack (sentClientIds.ts). Answered as it was, and not sent.
+function answerRepeat(ws: LurkerWebSocket, userId: number, msg: WsPayload): boolean {
+  if (!wasSent(userId, msg.clientId)) return false;
+  send(ws, { kind: 'send-result', clientId: msg.clientId, ok: true });
+  return true;
+}
 
 export function onSend(ws: LurkerWebSocket, user: User, msg: WsPayload): void {
   const userId = user.id;
   const verbName = msg.type === 'send' ? 'send_message' : 'send_action';
+  if (answerRepeat(ws, userId, msg)) return;
   let result: { ok: boolean; error?: string };
   try {
     result = callVerb(
@@ -43,6 +53,8 @@ export function onSend(ws: LurkerWebSocket, user: User, msg: WsPayload): void {
   } catch (err) {
     result = { ok: false, error: (err as NodeJS.ErrnoException).code || 'error' };
   }
+  // Only a line that was taken: a refusal is the client's to try again.
+  if (result.ok) noteSent(userId, msg.clientId);
   if (msg.clientId) {
     send(ws, {
       kind: 'send-result',
@@ -57,6 +69,7 @@ export function onNotice(ws: LurkerWebSocket, user: User, msg: WsPayload): void 
   const userId = user.id;
   // A notice has no optimistic bubble; the ACK is what lets a failure
   // surface as a toast.
+  if (answerRepeat(ws, userId, msg)) return;
   let result: { ok: boolean; error?: string };
   try {
     result = callVerb(
@@ -72,6 +85,8 @@ export function onNotice(ws: LurkerWebSocket, user: User, msg: WsPayload): void 
   } catch (err) {
     result = { ok: false, error: (err as NodeJS.ErrnoException).code || 'error' };
   }
+  // Only a line that was taken: a refusal is the client's to try again.
+  if (result.ok) noteSent(userId, msg.clientId);
   if (msg.clientId) {
     send(ws, {
       kind: 'send-result',
