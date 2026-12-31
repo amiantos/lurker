@@ -232,6 +232,16 @@ export const useSettingsStore = defineStore('settings', {
       else delete next[id];
       this.scoped = { ...this.scoped, [level]: next };
     },
+    // A merge: the surviving buffer keeps its own values and takes the rest of
+    // the absorbed buffer's, as the server does. No frame restates them.
+    absorbBuffer(absorbedId: number, survivorId: number) {
+      const absorbed = this.scoped.buffers[absorbedId];
+      if (!absorbed) return;
+      const buffers = { ...this.scoped.buffers };
+      delete buffers[absorbedId];
+      buffers[survivorId] = { ...absorbed, ...buffers[survivorId] };
+      this.scoped = { ...this.scoped, buffers };
+    },
     // The override map from a connect snapshot (#1464), which catches up
     // `settings` frames missed while disconnected. Ignored until the bootstrap
     // lands: values alone could point the resolver at a theme still in flight.

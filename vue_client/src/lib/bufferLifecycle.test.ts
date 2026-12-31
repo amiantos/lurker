@@ -24,6 +24,7 @@ import { usePinsStore } from '../stores/pins.js';
 import { useFavoritesStore } from '../stores/favorites.js';
 import { useNicklistCollapseStore } from '../stores/nicklistCollapse.js';
 import { useChannelNotifyStore } from '../stores/channelNotify.js';
+import { useSettingsStore } from '../stores/settings.js';
 
 const NET = 7;
 const TARGET = '#lifecycle';
@@ -205,6 +206,14 @@ describe('applyBufferRenamed: a merge', () => {
     useDraftStore().drafts['99'] = 'stale draft';
     usePinsStore().byNetwork[NET] = [42, 99];
     useNicklistCollapseStore().byId[99] = false;
+    // #1768: the survivor has one setting of its own, the absorbed buffer two.
+    useSettingsStore().scoped = {
+      networks: {},
+      buffers: {
+        42: { 'chat.events': 'none' },
+        99: { 'chat.events': 'all', 'chat.link_previews.enabled': true },
+      },
+    };
     const live = useBuffersStore().byId(42)!;
     live.messages.push({ id: 5, networkId: NET, target: TARGET, type: 'message' });
 
@@ -231,6 +240,9 @@ describe('applyBufferRenamed: a merge', () => {
     expect(useNicklistCollapseStore().byId).toEqual({ 42: true });
     expect(useChannelNotifyStore().byId).toEqual({
       42: { bufferId: 42, networkId: NET, target: '#stale' },
+    });
+    expect(useSettingsStore().scoped.buffers).toEqual({
+      42: { 'chat.events': 'none', 'chat.link_previews.enabled': true },
     });
   });
 

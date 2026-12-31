@@ -461,6 +461,7 @@ const bufferSettingsModal = useBufferSettingsModal();
 // Its open state is module-level and would otherwise survive into the next
 // session's mount.
 onBeforeUnmount(() => channelModal.close());
+onBeforeUnmount(() => bufferSettingsModal.close());
 const showUploads = ref(false);
 const showSwitcher = ref(false);
 const showKbdHelp = ref(false);
