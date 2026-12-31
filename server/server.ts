@@ -67,7 +67,7 @@ import { startUploadSessionSweeper } from './services/uploads/uploadSessions.js'
 import { failInterruptedDccSends, settleInterruptedDccReceives } from './db/dccTransfers.js';
 import { startEventLoopMonitor, stopEventLoopMonitor } from './services/eventLoopMonitor.js';
 import { describeRecentSyncWork, timeSyncWork } from './services/syncWork.js';
-import { noteStallForAdmins } from './services/stallNotice.js';
+import { noteStall } from './services/stallNotice.js';
 import { stopSearchRunner } from './services/searchRunner.js';
 import restoreGate from './services/restoreGate.js';
 import * as systemMessages from './db/systemMessages.js';
@@ -193,7 +193,7 @@ systemLog.log({ scope: 'server', text: `Lurker server starting up (edition: ${ED
 startEventLoopMonitor({
   context: () =>
     [describeRecentSyncWork(), restoreGate.describeInFlight()].filter(Boolean).join('; ') || null,
-  onStall: noteStallForAdmins,
+  onStall: (ms) => noteStall(ms),
 });
 
 // Must bind before connections register their idents. In engine mode the engine answers

@@ -1,13 +1,13 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-// A long event-loop stall, written to each admin's system buffer. The console
-// line (eventLoopMonitor.ts) is read by nobody on a hosted cell, and a stall
-// this long drops IRC connections.
-// Private to admins, never a line for everyone (a null userId): the context
-// names the work and whose it was.
+// A long event-loop stall, written to the system buffer. The console line
+// (eventLoopMonitor.ts) is read by nobody on a hosted cell, and a stall this
+// long drops IRC connections.
+// A line for everyone: a hosted cell has no admin to send it to. So it says
+// how long and nothing else. What the work was, and whose, stays on the
+// console line, which carries the same moment.
 
-import { listUsers } from '../db/users.js';
 import { envInt } from '../utils/envInt.js';
 import * as systemLog from './systemLog.js';
 
@@ -16,11 +16,11 @@ export function stallNoticeMs(): number {
   return envInt('LURKER_STALL_NOTICE_MS', 2000);
 }
 
-export function noteStallForAdmins(ms: number, context: string | null): void {
+export function noteStall(ms: number): void {
   if (ms < stallNoticeMs()) return;
-  const text = `Event loop stalled ${(ms / 1000).toFixed(1)}s${context ? `; ${context}` : ''}`;
-  for (const user of listUsers()) {
-    if (user.role !== 'admin') continue;
-    systemLog.log({ level: 'error', scope: 'server', userId: user.id, text });
-  }
+  systemLog.log({
+    level: 'error',
+    scope: 'server',
+    text: `Server stalled for ${(ms / 1000).toFixed(1)}s (the server log says on what)`,
+  });
 }

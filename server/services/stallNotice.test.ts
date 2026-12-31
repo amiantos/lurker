@@ -6,32 +6,26 @@ import '../test-utils/isolateDb.js';
 import { describe, it, expect } from 'vitest';
 import { createUser } from '../db/users.js';
 import { recent } from '../db/systemMessages.js';
-import { noteStallForAdmins } from './stallNotice.js';
+import { noteStall } from './stallNotice.js';
 
-describe('noteStallForAdmins', () => {
-  const admin = createUser('stall-admin', { role: 'admin' });
+describe('noteStall', () => {
   const user = createUser('stall-user');
-  const stallLines = (userId: number) =>
-    recent(userId).filter((l) => l.text.startsWith('Event loop stalled'));
+  const stallLines = () => recent(user.id).filter((l) => l.text.startsWith('Server stalled'));
 
   it('keeps a short stall on the console', () => {
-    noteStallForAdmins(1999, 'longest work just before: ws history (1990ms)');
-    expect(stallLines(admin.id)).toEqual([]);
+    noteStall(1999);
+    expect(stallLines()).toEqual([]);
   });
 
-  it('writes a long stall to an admin, with its context, and to nobody else', () => {
-    noteStallForAdmins(6044, 'longest work just before: irc x4012, mostly quit (user 7) (5890ms)');
-    const lines = stallLines(admin.id);
-    expect(lines).toHaveLength(1);
-    expect(lines[0]).toMatchObject({
+  // A hosted cell has no admin, so the line is everyone's, and for that reason
+  // carries no word of what the work was or whose.
+  it('writes a long stall for every user, with its length and nothing else', () => {
+    noteStall(6044);
+    expect(stallLines()).toHaveLength(1);
+    expect(stallLines()[0]).toMatchObject({
       level: 'error',
-      text: 'Event loop stalled 6.0s; longest work just before: irc x4012, mostly quit (user 7) (5890ms)',
+      userId: null,
+      text: 'Server stalled for 6.0s (the server log says on what)',
     });
-    expect(stallLines(user.id)).toEqual([]);
-  });
-
-  it('says only how long when nothing was timed', () => {
-    noteStallForAdmins(78115, null);
-    expect(stallLines(admin.id).map((l) => l.text)).toContain('Event loop stalled 78.1s');
   });
 });
