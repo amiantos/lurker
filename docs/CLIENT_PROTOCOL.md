@@ -2036,7 +2036,9 @@ has one value everywhere.
   inherit is kept, so it holds when that one changes; clear it with `resets`.
 - **Lifetime.** A buffer's values stay while it is closed, move with it in a
   merge (the surviving buffer keeps its own where both have one), and go when
-  the buffer or its network is deleted. They are in the export.
+  the buffer or its network is deleted. They are in the export, except
+  those of a server buffer or the system buffer, which an import does not carry
+  (as with a buffer's number).
 - **Server-side keys.** `chat.notice_buffer` is read by the server, per
   network. The rest are display settings the client applies.
 
