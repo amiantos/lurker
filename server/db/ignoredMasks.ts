@@ -250,5 +250,8 @@ const sweep = db.transaction((): { userId: number; networkId: number | null }[] 
 });
 
 export function sweepExpired(): { userId: number; networkId: number | null }[] {
+  // Nothing expired is the usual tick, and a read should not wait on the write
+  // lock a transaction takes.
+  if (listExpiredStmt.all().length === 0) return [];
   return sweep();
 }

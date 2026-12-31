@@ -325,7 +325,7 @@ function ensureSentinel(
 /** Makes (user, network, target) exist and be open. `autojoin` changes only
  *  when passed. `key`: undefined leaves it, null clears it. An existing row's
  *  target casing is never rewritten. */
-export const ensureOpen = db.transaction(
+const ensureOpenTx = db.transaction(
   (
     userId: number,
     networkId: number | null,
@@ -369,10 +369,36 @@ export const ensureOpen = db.transaction(
   },
 );
 
+type EnsureOpenOpts = { kind?: BufferKind; autojoin?: boolean; key?: string | null };
+
+// The usual call finds the row open with nothing to change. That read stays
+// outside the transaction, which waits for the write lock; the transaction
+// reads again before it writes.
+export function ensureOpen(
+  userId: number,
+  networkId: number | null,
+  target: string,
+  opts: EnsureOpenOpts = {},
+): EnsureResult {
+  if (!target.startsWith(':') && opts.key === undefined) {
+    const existing = getStmt.get(userId, networkId, foldTargetFor(networkId, target)) as
+      | BufferRow
+      | undefined;
+    if (
+      existing &&
+      existing.state !== 'closed' &&
+      (opts.autojoin === undefined || !!existing.autojoin === opts.autojoin)
+    ) {
+      return { record: toRecord(existing), created: false, reopened: false };
+    }
+  }
+  return ensureOpenTx(userId, networkId, target, opts);
+}
+
 /** Insert-if-absent that never reopens: a NOTICE must not resurrect a buffer
  *  the user closed. `closed` mints the row closed (an ignored sender's first
  *  DM line), with closed_at stamped so closed-buffer GC ages it out. */
-export const ensureExists = db.transaction(
+const ensureExistsTx = db.transaction(
   (
     userId: number,
     networkId: number | null,
@@ -401,6 +427,22 @@ export const ensureExists = db.transaction(
     };
   },
 );
+
+// As ensureOpen: an existing row is read outside the transaction.
+export function ensureExists(
+  userId: number,
+  networkId: number | null,
+  target: string,
+  opts: { kind?: BufferKind; closed?: boolean } = {},
+): { record: BufferRecord; created: boolean } {
+  if (!target.startsWith(':')) {
+    const existing = getStmt.get(userId, networkId, foldTargetFor(networkId, target)) as
+      | BufferRow
+      | undefined;
+    if (existing) return { record: toRecord(existing), created: false };
+  }
+  return ensureExistsTx(userId, networkId, target, opts);
+}
 
 /** True if a row flipped; the buffer-reopened fanout keys off this. */
 export function reopen(userId: number, networkId: number | null, target: string): boolean {

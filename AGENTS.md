@@ -183,8 +183,12 @@ These are the non-obvious constraints that have bitten changes before:
   better-sqlite3 connection (WAL, `synchronous=NORMAL`, `busy_timeout=5s`). The
   migrations at module load run under two minutes, and the module ends by
   draining the WAL with passive checkpoints, so a post-migration Litestream
-  checkpoint never holds the write lock against the first writers (#748). A
-  boot-phase transaction that reads before it writes must be `.immediate()`.
+  checkpoint never holds the write lock against the first writers (#748). Every
+  `db.transaction` opens with `BEGIN IMMEDIATE` (`db/schema/connection.ts`): a
+  deferred one that reads before it writes fails at once when another process
+  holds the write lock, whatever `busy_timeout` says. So a transaction waits
+  for the write lock even when it ends up writing nothing: keep a read that
+  usually finds nothing to do outside it.
   better-sqlite3 is **synchronous** — long queries block the event loop that
   also serves WebSocket fan-out and IRC sockets. **Do not hold a long-lived
   `.iterate()` streaming cursor:** a streamed read open across concurrent writes
