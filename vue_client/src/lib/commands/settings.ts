@@ -13,6 +13,29 @@ export type SetArgs =
   | { kind: 'pair'; key: string; rawValue: string }
   | { kind: 'keyonly'; key: string };
 
+/** `-buffer` or `-network` ahead of the key: the setting for this one only (#1768). */
+export type SetWhere = 'buffer' | 'network';
+
+const WHERE_FLAGS: Readonly<Record<string, SetWhere>> = {
+  '-buffer': 'buffer',
+  '-network': 'network',
+  '-net': 'network',
+};
+
+export function scopeFlag(word: string): SetWhere | null {
+  return WHERE_FLAGS[word.toLowerCase()] ?? null;
+}
+
+/** Takes a leading `-buffer` / `-network` off the line. */
+export function splitScopeFlag(argLine: string): { where: SetWhere | null; rest: string } {
+  const trimmed = argLine.trim();
+  const sp = trimmed.search(/\s/);
+  const first = sp === -1 ? trimmed : trimmed.slice(0, sp);
+  const where = scopeFlag(first);
+  if (!where) return { where: null, rest: argLine };
+  return { where, rest: sp === -1 ? '' : trimmed.slice(sp + 1) };
+}
+
 function stripQuotes(s: string): string {
   if (s.length >= 2) {
     const a = s[0];

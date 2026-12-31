@@ -169,7 +169,7 @@ import {
   type LiveKind,
   type UsageHint,
 } from '../../lib/commands/completion.js';
-import { formatSettingValue } from '../../lib/commands/settings.js';
+import { formatSettingValue, scopeFlag } from '../../lib/commands/settings.js';
 import { withoutFishKey } from '../../lib/commands/fish.js';
 import { useNickMetadataStore } from '../../stores/nickMetadata.js';
 import { useAvatarSetsStore } from '../../stores/avatarSets.js';
@@ -197,7 +197,7 @@ import { useRecentBuffersStore } from '../../stores/recentBuffers.js';
 import { useAuthStore } from '../../stores/auth.js';
 import { useInputHistoryStore } from '../../stores/inputHistory.js';
 import { useDraftStore } from '../../stores/drafts.js';
-import { useSettingsStore } from '../../stores/settings.js';
+import { scopeOf, useSettingsStore } from '../../stores/settings.js';
 import { useUploadsStore, onInsertUrl } from '../../stores/uploads.js';
 import { useAccountLimits } from '../../composables/useAccountLimits.js';
 import { useDccStore } from '../../stores/dcc.js';
@@ -644,7 +644,8 @@ function publishComposing(raw: string): void {
 }
 
 function sendTyping(networkId: number, target: string, state: string): void {
-  if (!settings.effective('chat.send_typing_notifications')) return;
+  const scope = { networkId, bufferId: idFor(networkId, target) };
+  if (!settings.effectiveFor('chat.send_typing_notifications', scope)) return;
   socketSend({ type: 'typing', networkId, target, state });
 }
 
@@ -1504,10 +1505,20 @@ function liveCandidates(kind: LiveKind, query: string, preceding: readonly strin
     case 'setting': {
       // Keys are dotted paths, so a word from the middle (`compact`) has to find
       // its key too. Prefix matches lead.
-      const exposed = REGISTRY.filter(settingExposed);
+      // After `-buffer` or `-network`, only the keys that can be set there, each
+      // with its value here (#1768).
+      const where = preceding.map(scopeFlag).find(Boolean) ?? null;
+      const here = scopeOf(networks.activeKey ? buffers.byKey(networks.activeKey) : null);
+      const exposed = REGISTRY.filter(
+        (o) =>
+          settingExposed(o) && (!where || (where === 'network' ? !!o.scope : o.scope === 'buffer')),
+      );
       const row = (o: SettingOption): Candidate => ({
         value: o.key,
-        detail: formatSettingValue(o, settings.effective(o.key)),
+        detail: formatSettingValue(
+          o,
+          where ? settings.effectiveFor(o.key, here) : settings.effective(o.key),
+        ),
         kind,
       });
       return [
@@ -1516,7 +1527,7 @@ function liveCandidates(kind: LiveKind, query: string, preceding: readonly strin
       ].map(row);
     }
     case 'settingValue': {
-      const opt = lookupSetting(preceding[0] ?? '');
+      const opt = lookupSetting(preceding.find((word) => !scopeFlag(word)) ?? '');
       if (opt?.type === 'bool') return named(['on', 'off']);
       if (opt?.type === 'enum') {
         return opt.choices

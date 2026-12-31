@@ -2,7 +2,12 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import { describe, it, expect } from 'vitest';
-import { splitSetArgs, coerceSettingValue, formatSettingValue } from './settings.js';
+import {
+  splitSetArgs,
+  splitScopeFlag,
+  coerceSettingValue,
+  formatSettingValue,
+} from './settings.js';
 import type { SettingOption } from '../../../../shared/settingsRegistry.js';
 
 // Stand-in options, so the tests do not depend on the real registry's contents.
@@ -145,5 +150,33 @@ describe('formatSettingValue', () => {
       choiceLabels: { left: 'Left' },
     } satisfies SettingOption;
     expect(formatSettingValue(partial, 'right')).toBe('right');
+  });
+});
+
+// #1768: `-buffer` / `-network` ahead of the key.
+describe('splitScopeFlag', () => {
+  it('takes a leading flag off the line', () => {
+    expect(splitScopeFlag('-buffer chat.events none')).toEqual({
+      where: 'buffer',
+      rest: 'chat.events none',
+    });
+    expect(splitScopeFlag('  -NETWORK   chat.events')).toEqual({
+      where: 'network',
+      rest: '  chat.events',
+    });
+    expect(splitScopeFlag('-net')).toEqual({ where: 'network', rest: '' });
+  });
+
+  it('leaves a line with no flag, or a flag it does not know, as it was', () => {
+    expect(splitScopeFlag('chat.events none')).toEqual({ where: null, rest: 'chat.events none' });
+    expect(splitScopeFlag('-channel chat.events')).toEqual({
+      where: null,
+      rest: '-channel chat.events',
+    });
+    // Only ahead of the key: a value may start with a dash.
+    expect(splitScopeFlag('away.auto.message -buffer')).toEqual({
+      where: null,
+      rest: 'away.auto.message -buffer',
+    });
   });
 });

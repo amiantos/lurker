@@ -161,6 +161,14 @@
       :target="channelModal.current.value.target"
       @close="channelModal.close()"
     />
+    <BufferSettingsModal
+      v-if="bufferSettingsModal.current.value"
+      :key="`${bufferSettingsModal.current.value.networkId}::${bufferSettingsModal.current.value.bufferId}`"
+      :network-id="bufferSettingsModal.current.value.networkId"
+      :buffer-id="bufferSettingsModal.current.value.bufferId"
+      :initial-tab="bufferSettingsModal.current.value.tab"
+      @close="bufferSettingsModal.close()"
+    />
     <ChannelListModal
       v-if="channelListModal.isOpen && channelListModal.networkId !== null"
       :network-id="channelListModal.networkId!"
@@ -241,6 +249,8 @@ import NetworkForm from '../components/NetworkForm.vue';
 import HighlightsModal from '../components/modals/HighlightsModal.vue';
 import BookmarksModal from '../components/modals/BookmarksModal.vue';
 import ChannelModal from '../components/modals/ChannelModal.vue';
+import BufferSettingsModal from '../components/modals/BufferSettingsModal.vue';
+import { useBufferSettingsModal } from '../composables/useBufferSettingsModal.js';
 import { useChannelModal } from '../composables/useChannelModal.js';
 import ChannelListModal from '../components/modals/ChannelListModal.vue';
 import JoinChannelModal from '../components/modals/JoinChannelModal.vue';
@@ -369,9 +379,11 @@ const screen = computed(() =>
 
 const showBookmarks = ref(false);
 const channelModal = useChannelModal();
+const bufferSettingsModal = useBufferSettingsModal();
 // Its open state is module-level and would survive into the next session to
 // mount this view.
 onBeforeUnmount(() => channelModal.close());
+onBeforeUnmount(() => bufferSettingsModal.close());
 const showUploads = ref(false);
 const pendingScrollId = ref<number | null>(null);
 const messageInputRef = ref<{ focus: () => void } | null>(null);

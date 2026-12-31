@@ -261,6 +261,14 @@
       :target="channelModal.current.value.target"
       @close="channelModal.close()"
     />
+    <BufferSettingsModal
+      v-if="bufferSettingsModal.current.value"
+      :key="`${bufferSettingsModal.current.value.networkId}::${bufferSettingsModal.current.value.bufferId}`"
+      :network-id="bufferSettingsModal.current.value.networkId"
+      :buffer-id="bufferSettingsModal.current.value.bufferId"
+      :initial-tab="bufferSettingsModal.current.value.tab"
+      @close="bufferSettingsModal.close()"
+    />
     <ChannelListModal
       v-if="channelListModal.isOpen && channelListModal.networkId !== null"
       :network-id="channelListModal.networkId!"
@@ -346,6 +354,8 @@ import HighlightsModal from '../components/modals/HighlightsModal.vue';
 import BookmarksModal from '../components/modals/BookmarksModal.vue';
 import LinkedText from '../components/messages/LinkedText.vue';
 import ChannelModal from '../components/modals/ChannelModal.vue';
+import BufferSettingsModal from '../components/modals/BufferSettingsModal.vue';
+import { useBufferSettingsModal } from '../composables/useBufferSettingsModal.js';
 import { useChannelModal } from '../composables/useChannelModal.js';
 import ChannelListModal from '../components/modals/ChannelListModal.vue';
 import JoinChannelModal from '../components/modals/JoinChannelModal.vue';
@@ -447,6 +457,7 @@ const profileEditor = useProfileEditor();
 const navHistory = useNavHistoryStore();
 const showBookmarks = ref(false);
 const channelModal = useChannelModal();
+const bufferSettingsModal = useBufferSettingsModal();
 // Its open state is module-level and would otherwise survive into the next
 // session's mount.
 onBeforeUnmount(() => channelModal.close());
@@ -468,6 +479,7 @@ const anyModalOpen = computed(
     showHighlights.value ||
     showBookmarks.value ||
     !!channelModal.current.value ||
+    !!bufferSettingsModal.current.value ||
     channelListModal.isOpen ||
     joinChannelModal.isOpen ||
     viewer.isOpen ||

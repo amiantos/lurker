@@ -174,6 +174,10 @@ const AWAY_FLAGS = [
   flag('-all', undefined, 'every network'),
   flag('-one', undefined, 'just this one'),
 ];
+const SCOPE_FLAGS = [
+  flag('-buffer', undefined, 'for this buffer only'),
+  flag('-network', undefined, 'for this network only', ['-net']),
+];
 const DCC_FLAGS = [
   flag('-passive', undefined, 'ask them to listen'),
   flag('-secure', undefined, 'over TLS'),
@@ -565,6 +569,14 @@ export const COMMANDS = [
   }),
   cmd(['set'], 'App', 'change a setting; /set (or /set ?) lists all keys', {
     args: [arg('key', 'setting'), arg('value', 'settingValue', { rest: true })],
+    flags: SCOPE_FLAGS,
+    flagsAt: 'first',
+    networkAgnostic: true,
+  }),
+  cmd(['unset'], 'App', 'put a setting back to its default, or to what this buffer inherits', {
+    args: [arg('key', 'setting')],
+    flags: SCOPE_FLAGS,
+    flagsAt: 'first',
     networkAgnostic: true,
   }),
   cmd(['get'], 'App', 'read a setting back (output in the system buffer)', {

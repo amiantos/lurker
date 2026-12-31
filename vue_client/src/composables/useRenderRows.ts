@@ -5,7 +5,7 @@ import type { ComputedRef, Ref } from 'vue';
 import { computed } from 'vue';
 import type { AwayState } from '../stores/networks.js';
 import { ignoresClear, useBuffersStore } from '../stores/buffers.js';
-import { useSettingsStore } from '../stores/settings.js';
+import { scopeOf, useSettingsStore } from '../stores/settings.js';
 import { useIgnoresStore } from '../stores/ignores.js';
 import { useReplyQuote } from './useReplyQuote.js';
 import { useRedactionsStore } from '../stores/redactions.js';
@@ -16,7 +16,8 @@ import { formatDate, formatDayLabel } from '../utils/timestamp.js';
 import { consolidateRows } from '../utils/consolidate.js';
 import type { ConsolidationGroup } from '../../../shared/consolidate.js';
 import { collapseDisplay, headedType } from '../utils/collapseDisplay.js';
-import { asEventMode, eventModeKey, isNoiseType } from '../../../shared/eventFilter.js';
+import { isNoiseType } from '../../../shared/eventFilter.js';
+import { currentEventMode } from '../lib/historyPaging.js';
 import { smartHidesMode, type ModeChange } from '../../../shared/modes.js';
 import type { MemberLike } from './useMemberActions.js';
 import { isChannelTarget } from '../../../shared/channels.js';
@@ -166,8 +167,11 @@ export function useRenderRows(host: RenderRowsHost) {
     time,
   } = host;
 
+  // The buffer's own value for a setting, or its network's, comes first (#1768).
+  const scope = computed(() => scopeOf(buffer.value));
+
   // The event-noise tier (#666), per device class.
-  const eventMode = computed(() => asEventMode(settings.effective(eventModeKey(isMobile.value))));
+  const eventMode = computed(() => currentEventMode(scope.value));
   const smartFilterEnabled = computed(() => eventMode.value === 'smart');
   const smartFilterDelayMs = computed(
     () => ((settings.effective('chat.smart_filter_delay') as number) || 0) * 60_000,
@@ -209,7 +213,7 @@ export function useRenderRows(host: RenderRowsHost) {
   // below) on headed rows. A mobile-width viewport is always compact: the grid
   // does not fit a phone.
   const compactMode = computed(
-    () => isMobile.value || settings.effective('look.message.layout') === 'modern',
+    () => isMobile.value || settings.effectiveFor('look.message.layout', scope.value) === 'modern',
   );
 
   // Compact forces author collapsing, for every headed type (#1180): the head is
@@ -220,7 +224,7 @@ export function useRenderRows(host: RenderRowsHost) {
   );
   // Avatars (#607) are compact-only: the standard grid has no column for them.
   const showAvatars = computed(
-    () => compactMode.value && settings.effective('look.message.avatars') === true,
+    () => compactMode.value && settings.effectiveFor('look.message.avatars', scope.value) === true,
   );
   const effectiveCollapseTimestamps = computed(
     () => !compactMode.value && collapseTimestampsEnabled.value,

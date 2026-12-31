@@ -10,6 +10,7 @@ import {
   LogInIcon,
   PinIcon,
   PinOffIcon,
+  Settings2Icon,
   SlidersHorizontalIcon,
   StarIcon,
   StarOffIcon,
@@ -31,6 +32,7 @@ import { dccActionItems } from './dccActionItems.js';
 import { useContextMenu } from './useContextMenu.js';
 import { useNotifyLadder } from './useNotifyLadder.js';
 import { useChannelModal } from './useChannelModal.js';
+import { useBufferSettingsModal } from './useBufferSettingsModal.js';
 import { socketSend } from './useSocket.js';
 import { isChannelTarget, isDccChatTarget, dccChatPeer } from '../../../shared/channels.js';
 
@@ -61,6 +63,7 @@ export function useBufferActions(): BufferActionsAPI {
   const menu = useContextMenu();
   const notify = useNotifyLadder();
   const channelModal = useChannelModal();
+  const bufferSettingsModal = useBufferSettingsModal();
 
   function buildItems(buf: BufferLike | null | undefined): ContextMenuItem[] {
     // A const so the narrowing to `number` survives inside the onClick closures.
@@ -189,6 +192,13 @@ export function useBufferActions(): BufferActionsAPI {
     // Closing a channel also PARTs it. Reversible, so no confirmation.
     items.push(
       { divider: true },
+      // What is set for this buffer alone, or for its network (#1768).
+      {
+        label: 'Buffer Settings…',
+        icon: Settings2Icon,
+        disabled: buf.id == null,
+        onClick: () => bufferSettingsModal.open(networkId, buf.id),
+      },
       {
         label: `Close ${kind}`,
         icon: XIcon,

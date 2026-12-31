@@ -324,3 +324,57 @@ describe('upload limits on the settings frame (#627, #872)', () => {
     expect(frame).not.toHaveProperty('maxStaticImageDimension');
   });
 });
+
+// #1768: what is set for one network or one buffer rides the snapshot, and a
+// change goes out as its own frame kind.
+describe('scoped settings on the snapshot and their own frame (#1768)', () => {
+  it('restates them at connect, then sends a change as scoped-settings', async () => {
+    const settingsService = (await import('../settingsService.js')).default;
+    const buffers = await import('../../db/buffers.js');
+    const bufferId = buffers.ensureServerBuffer(networkId)!.id;
+    settingsService.updateScoped(userId, { networkId }, { 'chat.notice_buffer': 'server' });
+    const { token } = createSession(userId);
+    const seen: Array<Record<string, unknown>> = [];
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const ws = new WebSocket(url, { headers: { Authorization: `Bearer ${token}` } });
+        const timer = setTimeout(() => {
+          ws.close();
+          reject(new Error('no scoped-settings frame arrived'));
+        }, 3000);
+        let applied = false;
+        ws.on('message', (raw) => {
+          const f = JSON.parse(raw.toString()) as Record<string, unknown>;
+          if (f.kind === 'snapshot') seen.push(f);
+          if (f.kind === 'backlog-complete' && !applied) {
+            applied = true;
+            settingsService.updateScoped(userId, { bufferId }, { 'chat.events': 'none' });
+            return;
+          }
+          if (f.kind !== 'scoped-settings' && f.kind !== 'settings') return;
+          seen.push(f);
+          clearTimeout(timer);
+          ws.close();
+          resolve();
+        });
+        ws.on('error', (err) => {
+          clearTimeout(timer);
+          reject(err);
+        });
+      });
+      expect(seen[0].scopedSettings).toEqual({
+        networks: { [networkId]: { 'chat.notice_buffer': 'server' } },
+        buffers: {},
+      });
+      // Not a `settings` frame: an older client would apply that everywhere.
+      expect(seen[1]).toEqual({
+        kind: 'scoped-settings',
+        bufferId,
+        changes: { 'chat.events': 'none' },
+      });
+    } finally {
+      settingsService.updateScoped(userId, { networkId }, {}, ['chat.notice_buffer']);
+      settingsService.updateScoped(userId, { bufferId }, {}, ['chat.events']);
+    }
+  });
+});

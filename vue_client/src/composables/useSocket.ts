@@ -8,7 +8,8 @@ import { useNetworksStore } from '../stores/networks.js';
 import { useBuffersStore, resetNamesAsked, type Buffer } from '../stores/buffers.js';
 import { useAuthStore } from '../stores/auth.js';
 import type { AccountRestrictions } from '../../../shared/accountRestrictions.js';
-import { useSettingsStore } from '../stores/settings.js';
+import { scopeOf, useSettingsStore } from '../stores/settings.js';
+import type { SettingScope } from '../stores/settings.js';
 import { useThemesStore } from '../stores/themes.js';
 import { AVATAR_SET_POINTER_KEY, useAvatarSetsStore } from '../stores/avatarSets.js';
 import { THEME_POINTER_KEYS } from '../../../shared/themePresets.js';
@@ -775,20 +776,32 @@ function applyEvent(event: any): boolean {
 
 // The only place previews are requested; rendering a row never fetches (see
 // composables/useLinkPreview). Fire-and-forget: a history page must not wait on the network.
+// Both ANDed with the instance flag: without it the server has no preview route.
+function previewTogglesFor(scope: SettingScope): { inlineMedia: boolean; linkPreviews: boolean } {
+  const on = useConfigStore().linkPreviews;
+  const settings = useSettingsStore();
+  return {
+    inlineMedia: on && settings.effectiveFor('chat.inline_media.enabled', scope) === true,
+    linkPreviews: on && settings.effectiveFor('chat.link_previews.enabled', scope) === true,
+  };
+}
+
+// One call is one buffer's events: a frame names it once, a live event carries its own. The
+// preview settings are read there (#1768).
 function primeEventPreviews(
-  events: unknown,
+  events: any,
   fallbackNetworkId?: number | string | null,
   fallbackTarget?: string | null,
+  fallbackBufferId?: number | null,
 ): void {
   if (!Array.isArray(events) || events.length === 0) return;
   // Without the instance flag the server has no preview route: a 404 per batch.
-  const config = useConfigStore();
-  if (!config.linkPreviews) return;
-  const settings = useSettingsStore();
-  const toggles = {
-    inlineMedia: settings.effective('chat.inline_media.enabled') === true,
-    linkPreviews: settings.effective('chat.link_previews.enabled') === true,
-  };
+  if (!useConfigStore().linkPreviews) return;
+  const networkId = events[0]?.networkId ?? fallbackNetworkId;
+  const toggles = previewTogglesFor({
+    networkId: networkId == null ? null : Number(networkId),
+    bufferId: events[0]?.bufferId ?? fallbackBufferId ?? null,
+  });
   if (!toggles.inlineMedia && !toggles.linkPreviews) return;
   primePreviews(previewableEventTexts(events, fallbackNetworkId, fallbackTarget), toggles);
 }
@@ -802,30 +815,37 @@ let previewTogglesWired = false;
 let previewToggleScope = effectScope(true);
 
 /**
- * Re-primes every loaded buffer when a preview setting is switched on. Settings is a separate
- * route, so a watcher owned by the chat view is destroyed before the flip.
+ * Re-primes the loaded buffers that gained a preview setting, whether it was switched on for
+ * everything or for that buffer or its network. Settings is a separate route, so a watcher
+ * owned by the chat view is destroyed before the flip.
  * Called lazily: the stores do not exist until Pinia is installed.
  */
 function wirePreviewToggles(): void {
   if (previewTogglesWired) return;
   previewTogglesWired = true;
   previewToggleScope.run(() => {
-    const config = useConfigStore();
-    const settings = useSettingsStore();
-    watch(
-      () => [
-        config.linkPreviews && settings.effective('chat.inline_media.enabled') === true,
-        config.linkPreviews && settings.effective('chat.link_previews.enabled') === true,
-      ],
-      ([inlineMedia, linkPreviews], previous) => {
-        const gained = (inlineMedia && !previous?.[0]) || (linkPreviews && !previous?.[1]);
-        if (!gained) return;
-        const buffers = useBuffersStore();
-        for (const buf of Object.values(buffers.buffers)) {
-          primeEventPreviews(buf.messages, buf.networkId, buf.target);
-        }
-      },
-    );
+    const buffers = useBuffersStore();
+    // Per loaded buffer, 'inlineMedia,linkPreviews' as it reads there.
+    const held = (): Record<string, string> => {
+      const out: Record<string, string> = {};
+      for (const [key, buf] of Object.entries(buffers.buffers)) {
+        const t = previewTogglesFor(scopeOf(buf));
+        out[key] = `${t.inlineMedia},${t.linkPreviews}`;
+      }
+      return out;
+    };
+    watch(held, (now, before) => {
+      for (const [key, buf] of Object.entries(buffers.buffers)) {
+        // A buffer loaded since the last run primed itself as its events came in.
+        const was = before?.[key] ?? now[key];
+        if (now[key] === was) continue;
+        const [media, links] = now[key].split(',');
+        const [hadMedia, hadLinks] = was.split(',');
+        const gained =
+          (media === 'true' && hadMedia !== 'true') || (links === 'true' && hadLinks !== 'true');
+        if (gained) primeEventPreviews(buf.messages, buf.networkId, buf.target, buf.id);
+      }
+    });
   });
 }
 
@@ -1019,6 +1039,8 @@ function dispatchFrame(payload: any): void {
     if (!settings.loaded) settings.fetchAll().catch(() => {});
     else if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
       settings.applySnapshot(stored);
+      // #1768: absent on an older server, which is not "nothing is set".
+      if (payload.scopedSettings) settings.applyScopedSnapshot(payload.scopedSettings);
     }
     // #650: upload chunk size. Absent on an older server.
     useUploadsStore().chunkBytes =
@@ -1048,7 +1070,7 @@ function dispatchFrame(payload: any): void {
     useBookmarksStore().noteFromEvents(payload.events, payload.networkId);
     useReactionsStore().noteFromEvents(payload.events, payload.networkId);
     useRedactionsStore().noteFromEvents(payload.events, payload.networkId);
-    primeEventPreviews(payload.events, payload.networkId, payload.target);
+    primeEventPreviews(payload.events, payload.networkId, payload.target, payload.bufferId);
     applyBacklog(payload);
     return;
   }
@@ -1059,7 +1081,7 @@ function dispatchFrame(payload: any): void {
     useBookmarksStore().noteFromEvents(payload.events, payload.networkId);
     useReactionsStore().noteFromEvents(payload.events, payload.networkId);
     useRedactionsStore().noteFromEvents(payload.events, payload.networkId);
-    primeEventPreviews(payload.events, payload.networkId, payload.target);
+    primeEventPreviews(payload.events, payload.networkId, payload.target, payload.bufferId);
     if (mode === 'around') {
       buffers.applyAroundSlice(payload.networkId, payload.target, payload);
     } else if (mode === 'latest') {
@@ -1106,6 +1128,10 @@ function dispatchFrame(payload: any): void {
     if (payload.restrictions && typeof payload.restrictions === 'object') {
       auth.setRestrictions(payload.restrictions as AccountRestrictions);
     }
+    return;
+  }
+  if (payload.kind === 'scoped-settings') {
+    useSettingsStore().applyScopedRemote(payload);
     return;
   }
   if (payload.kind === 'settings') {
