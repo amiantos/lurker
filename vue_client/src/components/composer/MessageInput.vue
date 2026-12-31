@@ -2579,6 +2579,12 @@ async function submit() {
   }
 
   if (!sendable.value) return;
+  // A line for a network that is down is neither sent nor held: it stays in
+  // the input.
+  if (!networks.takesChat(networkId, target)) {
+    toastSendFailure('not-connected', raw);
+    return;
+  }
 
   // The typed text goes as it is, with `markup`: the server rewrites
   // `||spoiler||`, and typed formatting where input.auto_format reads it, into

@@ -250,6 +250,22 @@ describe('chat lines across a lost socket', () => {
     expect(lines(next)).toEqual([]);
   });
 
+  it('the browser is asked to confirm leaving the page while a line is held, and not otherwise', async () => {
+    const leave = () => {
+      const ev = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(ev);
+      return ev.defaultPrevented;
+    };
+    const ws = await signedInSocket();
+    ws.accept();
+    expect(leave()).toBe(false);
+    ws.drop();
+    void socketSendWithAck(line('not gone yet'));
+    expect(leave()).toBe(true);
+    flushOutbox(1);
+    expect(leave()).toBe(false);
+  });
+
   it('signing out fails a held line', async () => {
     const ws = await signedInSocket();
     ws.accept();

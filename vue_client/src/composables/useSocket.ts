@@ -1520,9 +1520,10 @@ const outbox = createOutbox(
     probe: () => probeSocket(false),
     inboundFrames: () => inboundFrames,
     network(networkId) {
-      const state = useNetworksStore().states[networkId];
-      if (!state) return 'gone';
-      return state.state === 'connected' ? 'up' : 'down';
+      const networks = useNetworksStore();
+      if (!networks.states[networkId]) return 'gone';
+      // The target's own exception (a DCC chat) is the outbox's to make.
+      return networks.takesChat(networkId, '') ? 'up' : 'down';
     },
   },
   outboxHeld,
@@ -1710,6 +1711,14 @@ function wireVisibility() {
     reconnectNow();
   });
   if (typeof window !== 'undefined') {
+    // Lines held for a socket that is down exist only in this page. The
+    // browser asks before a reload or a close loses them.
+    window.addEventListener('beforeunload', (ev) => {
+      if (outboxHeld.value.length === 0) return;
+      ev.preventDefault();
+      // Chrome asks only when this is set.
+      ev.returnValue = '';
+    });
     window.addEventListener('online', () => {
       if (pageHidden()) return;
       // A socket opened on the network just left still claims OPEN (#1801). A

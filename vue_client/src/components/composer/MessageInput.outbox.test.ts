@@ -146,6 +146,52 @@ describe('the composer and the outbox', () => {
     expect(el.value).toBe('');
   });
 
+  describe('a network that is down', () => {
+    beforeEach(() => {
+      useNetworksStore().states = { 1: { nick: 'me', state: 'disconnected' } } as never;
+    });
+
+    it('takes no line: nothing is sent or held, and the text stays in the input', async () => {
+      const el = await composer();
+      await submit(el, 'hello');
+      expect(socketSendWithAck).not.toHaveBeenCalled();
+      expect(useToastsStore().items.map((toast) => toast.title)).toEqual([
+        'Network offline — message not sent',
+      ]);
+      expect(el.value).toBe('hello');
+    });
+
+    it('takes no line from a command either', async () => {
+      const el = await composer();
+      await submit(el, '/me waves');
+      expect(socketSendWithAck).not.toHaveBeenCalled();
+      expect(el.value).toBe('/me waves');
+    });
+
+    it('still takes a line for a DCC chat, which outlives it', async () => {
+      const networks = useNetworksStore();
+      useBuffersStore().buffers['1::=bob'] = {
+        key: '1::=bob',
+        networkId: 1,
+        target: '=bob',
+        members: [],
+        messages: [],
+      } as never;
+      networks.activeKey = '1::=bob';
+      vi.mocked(socketSendWithAck).mockReturnValue(Promise.resolve({ ok: true }));
+      const el = await composer();
+      await submit(el, 'over dcc');
+      expect(socketSendWithAck).toHaveBeenCalled();
+    });
+
+    it('still runs a command that is not a chat line', async () => {
+      vi.mocked(flushOutbox).mockReturnValue([held('#mango', 'one')]);
+      const el = await composer();
+      await submit(el, '/flushq');
+      expect(flushOutbox).toHaveBeenCalledWith(1);
+    });
+  });
+
   it('a line that failed for another reason still is', async () => {
     vi.mocked(socketSendWithAck).mockReturnValue(
       Promise.resolve({ ok: false, error: 'not-connected' }),

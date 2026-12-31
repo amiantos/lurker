@@ -120,6 +120,7 @@ import { useChanlistStore } from '../stores/chanlist.js';
 import { useChannelListModal } from './useChannelListModal.js';
 import { useChannelModal } from './useChannelModal.js';
 import { socketSend, socketSendWithAck, flushOutbox, type AckResult } from './useSocket.js';
+import { isChatLine } from '../lib/outbox.js';
 import type { MarkupLevel } from '../../../shared/formatMarkup.js';
 import { parseAwayFlag } from '../utils/awayFlag.js';
 import { reactionFromInput } from '../utils/emojiShortcodes.js';
@@ -689,6 +690,14 @@ export function useSlashCommands(host: SlashCommandHost) {
     body: string,
     origin?: CommandOrigin,
   ): boolean {
+    // A chat line for a network that is down is neither sent nor held.
+    if (
+      isChatLine(payload) &&
+      !networks.takesChat(payload.networkId as number | null, String(payload.target ?? ''))
+    ) {
+      toastSendFailure('not-connected', body);
+      return false;
+    }
     const pending = aliasRunning
       ? socketSendWithAck(payload, { hold: false })
       : socketSendWithAck(payload);
