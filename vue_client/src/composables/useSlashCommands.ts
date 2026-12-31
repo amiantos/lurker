@@ -2320,10 +2320,17 @@ export function useSlashCommands(host: SlashCommandHost) {
   function cmdFlushq(line: string, networkId: number, target: string): boolean {
     // HexChat's name for it (#1322). The server marks each dropped message not
     // sent in its own buffer; this line is the count, or that nothing was waiting.
+    // The count is left out when every dropped message is marked in this
+    // buffer: it would say the same thing under them.
     //
     // First the lines this tab holds for a socket that is down, which the
     // server never saw. They are marked the way the server marks its own.
+    // Read before the flush, which empties it.
+    const queued = networks.states[networkId]?.sendPending ?? [];
     const unsent = flushOutbox(networkId);
+    const here = buffers.findByTarget(networkId, target);
+    const marked = [...queued, ...unsent];
+    const markedHere = marked.filter((m) => buffers.findByTarget(networkId, m.target) === here);
     for (const held of unsent) {
       buffers.pushMessage({
         networkId,
@@ -2337,7 +2344,10 @@ export function useSlashCommands(host: SlashCommandHost) {
         time: new Date().toISOString(),
       });
     }
-    const report = (dropped: number) =>
+    const report = (dropped: number) => {
+      // More dropped than this buffer shows: one is marked somewhere else.
+      const allHere = markedHere.length === marked.length && dropped <= markedHere.length;
+      if (dropped > 0 && here && allHere) return;
       localInfo(
         networkId,
         target,
@@ -2345,6 +2355,7 @@ export function useSlashCommands(host: SlashCommandHost) {
           ? 'nothing of yours is waiting to be sent'
           : `dropped ${dropped} waiting ${dropped === 1 ? 'message' : 'messages'}`,
       );
+    };
     const pending = socketSendWithAck({ type: 'flush-send-queue', networkId });
     if (!pending) {
       // The socket is down, so the server's queue cannot be asked.

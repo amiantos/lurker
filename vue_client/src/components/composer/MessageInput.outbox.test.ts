@@ -118,6 +118,53 @@ describe('the composer and the outbox', () => {
     expect(rowsOf('#mango').at(-1)).toBe('motd: dropped 3 waiting messages');
   });
 
+  // Each dropped line is already marked right there.
+  it('/flushq gives no count when every dropped line is in the buffer it was run from', async () => {
+    vi.mocked(flushOutbox).mockReturnValue([held('#mango', 'one'), held('#MANGO', 'two')]);
+    const el = await composer();
+    await submit(el, '/flushq');
+    expect(rowsOf('#mango')).toEqual([
+      'error: not sent (send queue cleared): one',
+      'error: not sent (send queue cleared): two',
+    ]);
+  });
+
+  it('nor when the ones the server held were all in it too', async () => {
+    useNetworksStore().applySendPending({
+      networkId: 1,
+      pending: { id: 'p', target: '#mango', kind: 'privmsg', text: 'paced' },
+    });
+    vi.mocked(flushOutbox).mockReturnValue([held('#mango', 'one')]);
+    vi.mocked(socketSendWithAck).mockReturnValue(
+      Promise.resolve({ ok: true, data: { ok: true, dropped: 1 } }),
+    );
+    const el = await composer();
+    await submit(el, '/flushq');
+    expect(rowsOf('#mango')).toEqual(['error: not sent (send queue cleared): one']);
+  });
+
+  it('/flushq gives the count when the server held one in another buffer', async () => {
+    useNetworksStore().applySendPending({
+      networkId: 1,
+      pending: { id: 'p', target: '#apple', kind: 'privmsg', text: 'paced' },
+    });
+    vi.mocked(socketSendWithAck).mockReturnValue(
+      Promise.resolve({ ok: true, data: { ok: true, dropped: 1 } }),
+    );
+    const el = await composer();
+    await submit(el, '/flushq');
+    expect(rowsOf('#mango')).toEqual(['motd: dropped 1 waiting message']);
+  });
+
+  it('/flushq with nothing waiting still says so', async () => {
+    vi.mocked(socketSendWithAck).mockReturnValue(
+      Promise.resolve({ ok: true, data: { ok: true, dropped: 0 } }),
+    );
+    const el = await composer();
+    await submit(el, '/flushq');
+    expect(rowsOf('#mango')).toEqual(['motd: nothing of yours is waiting to be sent']);
+  });
+
   it('/flushq with the socket down and nothing held still says it is disconnected', async () => {
     const el = await composer();
     await submit(el, '/flushq');
