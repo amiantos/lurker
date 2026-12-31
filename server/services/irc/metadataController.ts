@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import type { Client as IrcClient } from 'irc-framework';
+import { timeSyncWork } from '../syncWork.js';
 import {
   METADATA_CAP,
   METADATA_SUB_KEYS,
@@ -835,7 +836,10 @@ export class MetadataController {
     if (this.conn.disposed) return;
     this.metadataDirty.add(lower);
     if (this.metadataFlushTimer) return;
-    this.metadataFlushTimer = setTimeout(() => this.flushMetadataCache(), metadataFlushDelayMs());
+    this.metadataFlushTimer = setTimeout(
+      () => timeSyncWork('metadata flush', () => this.flushMetadataCache()),
+      metadataFlushDelayMs(),
+    );
     this.metadataFlushTimer.unref?.();
   }
 

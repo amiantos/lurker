@@ -66,7 +66,8 @@ import { sweepTempUploads } from './routes/uploads.js';
 import { startUploadSessionSweeper } from './services/uploads/uploadSessions.js';
 import { failInterruptedDccSends, settleInterruptedDccReceives } from './db/dccTransfers.js';
 import { startEventLoopMonitor, stopEventLoopMonitor } from './services/eventLoopMonitor.js';
-import { describeRecentSyncWork } from './services/syncWork.js';
+import { describeRecentSyncWork, timeSyncWork } from './services/syncWork.js';
+import { noteStall } from './services/stallNotice.js';
 import { stopSearchRunner } from './services/searchRunner.js';
 import restoreGate from './services/restoreGate.js';
 import * as systemMessages from './db/systemMessages.js';
@@ -149,22 +150,25 @@ function bootPass(label: string, run: () => void): void {
   }
 }
 bootPass('session purge', purgeExpiredSessions);
-setInterval(purgeExpiredSessions, 60 * 60 * 1000).unref();
+setInterval(() => timeSyncWork('session purge', purgeExpiredSessions), 60 * 60 * 1000).unref();
 // Every query filters on expires_at; this keeps a stale row from holding an account's
 // single slot.
 bootPass('recovery-token purge', () => purgeExpiredRecoveryTokens());
-setInterval(() => purgeExpiredRecoveryTokens(), 60 * 60 * 1000).unref();
+setInterval(
+  () => timeSyncWork('recovery-token purge', () => purgeExpiredRecoveryTokens()),
+  60 * 60 * 1000,
+).unref();
 // Expired authorization codes, and app registrations nobody approved within the hour
 // (#891). The latter bounds a table the open registration endpoint lets anyone write to.
 bootPass('OAuth purge', () => purgeOAuth());
-setInterval(() => purgeOAuth(), 60 * 60 * 1000).unref();
+setInterval(() => timeSyncWork('OAuth purge', () => purgeOAuth()), 60 * 60 * 1000).unref();
 // The push log keeps a week (#1272).
 bootPass('push log prune', () => prunePushLog());
-setInterval(() => prunePushLog(), 60 * 60 * 1000).unref();
+setInterval(() => timeSyncWork('push log prune', () => prunePushLog()), 60 * 60 * 1000).unref();
 
 // Not gated on previewsEnabled(): rows cached while the feature was on must still expire.
 bootPass('preview sweep', sweepExpiredPreviews);
-setInterval(sweepExpiredPreviews, 60 * 60 * 1000).unref();
+setInterval(() => timeSyncWork('preview sweep', sweepExpiredPreviews), 60 * 60 * 1000).unref();
 
 // For s3 nothing else bounds this table, and a row that outlives its object yields a
 // public URL that 404s.
@@ -189,6 +193,7 @@ systemLog.log({ scope: 'server', text: `Lurker server starting up (edition: ${ED
 startEventLoopMonitor({
   context: () =>
     [describeRecentSyncWork(), restoreGate.describeInFlight()].filter(Boolean).join('; ') || null,
+  onStall: (ms) => noteStall(ms),
 });
 
 // Must bind before connections register their idents. In engine mode the engine answers

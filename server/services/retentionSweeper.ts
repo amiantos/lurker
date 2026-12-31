@@ -35,6 +35,7 @@ import {
 } from './retentionLimits.js';
 import settingsService from './settingsService.js';
 import * as systemLog from './systemLog.js';
+import { noteSyncWork } from './syncWork.js';
 
 export interface RetentionSweepOptions {
   /** Ceiling on rows per DELETE statement; the size used adapts between `minBatchRows` and this. */
@@ -101,8 +102,14 @@ function pacedBatchRows(opts: RetentionSweepOptions): number {
 
 function measure<T>(run: () => T): { value: T; ms: number } {
   const started = performance.now();
-  const value = run();
-  return { value, ms: performance.now() - started };
+  try {
+    const value = run();
+    return { value, ms: performance.now() - started };
+  } finally {
+    // In a finally: a statement that waits out the lock budget and throws is
+    // the longest stall of all.
+    noteSyncWork('retention sweep', performance.now() - started);
+  }
 }
 
 /**

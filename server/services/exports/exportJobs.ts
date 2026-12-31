@@ -12,6 +12,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import db, { DATABASE_FILE } from '../../db/index.js';
+import { timeSyncWork } from '../syncWork.js';
 import { fanOutToUser } from '../ws/wsHub.js';
 import {
   buildExportFilename,
@@ -315,7 +316,10 @@ export function recoverInterruptedExports(): void {
 
 export function startExportSweeper(): void {
   if (sweepTimer) return;
-  sweepTimer = setInterval(sweepExpiredExports, SWEEP_INTERVAL_MS);
+  sweepTimer = setInterval(
+    () => timeSyncWork('export sweep', sweepExpiredExports),
+    SWEEP_INTERVAL_MS,
+  );
   sweepTimer.unref();
 }
 

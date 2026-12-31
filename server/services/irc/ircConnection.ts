@@ -110,6 +110,7 @@ import { parseModeSpec, sortByRank, type ModeSpec } from '../../../shared/channe
 import { unixSecondsToIso } from '../../utils/unixTime.js';
 import { wallClockStamp } from '../../utils/timeZone.js';
 import { registerIdent, unregisterIdent, isIdentConfigured } from '../identd.js';
+import { timeIrcEvent, timeIrcLine } from '../syncWork.js';
 import { EngineLink, engineConfigured, engineConnectionId } from '../engineLink.js';
 import {
   ENGINE_CLOSE,
@@ -1086,9 +1087,20 @@ export class IrcConnection {
     // a deletion already removed, and a throw from a socket event exits the process.
     // 'socket close' and 'close' are exempt: they release the identd entry and restore slot.
     // Not a raw middleware: irc-framework's would catch every handler's exception.
+    // Every transport hands its lines to this one method, and irc-framework
+    // handles a line synchronously inside it: timed here, a stall line counts
+    // the parsing no listener sees (a NAMES burst is cached member by member
+    // and emitted once, at its end).
+    const connection = (c as unknown as { connection: { addReadBuffer(line: string): void } })
+      .connection;
+    const readLine = connection.addReadBuffer.bind(connection);
+    connection.addReadBuffer = (line: string) =>
+      timeIrcLine(this.network.user_id, () => readLine(line));
     const on = (event: string, listener: (payload: never) => void): void => {
       c.on(event, (payload: unknown) => {
-        if (!this.disposed) listener(payload as never);
+        if (this.disposed) return;
+        // Timed so a flood that holds the loop is named on the stall line.
+        timeIrcEvent(event, this.network.user_id, () => listener(payload as never));
       });
     };
 
@@ -1102,13 +1114,15 @@ export class IrcConnection {
     on('cap del', () => this.publishReactSupportIfChanged());
     on('sasl failed', (event) => this.onSaslFailed(event));
     on('registered', (event) => this.onRegistered(event));
-    c.on('close', () => this.onClose());
+    c.on('close', () => timeIrcEvent('close', this.network.user_id, () => this.onClose()));
     on('nick in use', (event) => this.onNickInUse(event));
     on('server options', () => this.onServerOptions());
     on('users online', (event) => this.onUsersOnline(event));
     on('users offline', (event) => this.onUsersOffline(event));
     on('pong', (event) => this.onPong(event));
-    c.on('socket close', (err: Record<string, unknown>) => this.onSocketClose(err));
+    c.on('socket close', (err: Record<string, unknown>) =>
+      timeIrcEvent('socket close', this.network.user_id, () => this.onSocketClose(err)),
+    );
     on('connecting', () => this.onConnecting());
     on('ping timeout', () => this.onPingTimeout());
     on('socket connected', () => this.onSocketConnected());

@@ -14,9 +14,15 @@ let timer: ReturnType<typeof setInterval> | null = null;
 let histogram: ReturnType<typeof monitorEventLoopDelay> | null = null;
 
 // warnMs: delays below it are scheduler jitter. context is sampled at the poll,
-// just after the stall it describes; null or empty appends nothing.
+// just after the stall it describes; null or empty appends nothing. onStall
+// gets every stall the console line reports, with the same context.
 export function startEventLoopMonitor(
-  opts: { intervalMs?: number; warnMs?: number; context?: () => string | null } = {},
+  opts: {
+    intervalMs?: number;
+    warnMs?: number;
+    context?: () => string | null;
+    onStall?: (ms: number, context: string | null) => void;
+  } = {},
 ): void {
   if (parseTruthyEnv(process.env.LURKER_EVENT_LOOP_MONITOR_DISABLED)) return;
   if (timer) return;
@@ -48,6 +54,11 @@ export function startEventLoopMonitor(
           `(IRC servers drop a client silent for a few minutes; watch for a reconnect burst near this line)` +
           context,
       );
+      try {
+        opts.onStall?.(maxMs, context ? context.slice(2) : null);
+      } catch (_) {
+        /* thrown from a timer it would be an uncaughtException: the monitor must not end the process */
+      }
     }
   }, intervalMs);
   timer.unref();

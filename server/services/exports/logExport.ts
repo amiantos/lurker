@@ -27,6 +27,7 @@ import { isChannelTarget } from '../../../shared/channels.js';
 import { parseUserHost } from '../../../shared/userhost.js';
 import { isValidTimeZone, wallClockReader } from '../../utils/timeZone.js';
 import type { ExportProgressFn } from './exportService.js';
+import { timeSyncWork } from '../syncWork.js';
 
 /** Ids are checked against the user by listLogBuffers. */
 export type LogScope =
@@ -365,7 +366,9 @@ async function* bufferLog(
   let time = '';
   let id = 0;
   for (;;) {
-    const pages = sources.map((source) => pageStmt.all(source, time, id) as LogRowSql[]);
+    const pages = timeSyncWork('log export page', () =>
+      sources.map((source) => pageStmt.all(source, time, id) as LogRowSql[]),
+    );
     let rows = pages[0]!;
     if (pages.length > 1) {
       // A full page may have more behind its last row; nothing past the

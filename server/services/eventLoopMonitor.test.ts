@@ -50,6 +50,30 @@ describe('eventLoopMonitor', () => {
     );
   });
 
+  it('hands each stall to onStall with the context, and survives its throw', async () => {
+    const stalls: Array<[number, string | null]> = [];
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    delete process.env.LURKER_EVENT_LOOP_MONITOR_DISABLED;
+    startEventLoopMonitor({
+      intervalMs: 100,
+      warnMs: WARN_MS,
+      context: () => 'longest work just before: ws history (140ms)',
+      onStall: (ms, context) => {
+        stalls.push([ms, context]);
+        throw new Error('the system log is locked');
+      },
+    });
+    await new Promise((r) => setTimeout(r, 50));
+    for (let attempt = 0; attempt < 5 && stalls.length === 0; attempt++) {
+      block(BLOCK_MS);
+      await until(() => stalls.length > 0, 300, 'a stall').catch(() => {});
+    }
+    expect(stalls.length).toBeGreaterThan(0);
+    expect(stalls[0]![0]).toBeGreaterThanOrEqual(WARN_MS);
+    expect(stalls[0]![1]).toBe('longest work just before: ws history (140ms)');
+    expect(warn).toHaveBeenCalled();
+  });
+
   it('appends nothing when there is no context', async () => {
     const line = await stallReport(() => null);
     expect(line).toMatch(/near this line\)$/);
