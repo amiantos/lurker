@@ -8,6 +8,7 @@
 
 import { shallowRef, type ShallowRef } from 'vue';
 import { makeClientId } from '../utils/clientId.js';
+import { isDccChatTarget } from '../../../shared/channels.js';
 
 export interface OutboxResult {
   ok: boolean;
@@ -23,6 +24,9 @@ export interface HeldLine {
   kind: 'message' | 'action' | 'notice';
   text: string;
   at: string;
+  // It was on a socket that was lost before the ack, so the server may have
+  // taken it: dropping it here does not unsend it.
+  mayHaveGone: boolean;
 }
 
 // The lines the app's outbox holds, for the buffers that show them as pending
@@ -96,6 +100,7 @@ export function createOutbox(
         kind: KINDS[String(entry.wire.type)] ?? 'message',
         text: String(entry.wire.text ?? ''),
         at: entry.at,
+        mayHaveGone: entry.lost > 0,
       }));
     if (next.length || held.value.length) held.value = next;
   }
@@ -143,17 +148,19 @@ export function createOutbox(
   // Held lines go one at a time, each after the last was answered: in order,
   // and without a burst the server's flood control would close the socket on.
   // A line for a network that is down waits without holding up the others.
+  // A DCC chat is its own connection and outlives the network's.
+  function networkOf(entry: Entry): 'up' | 'down' | 'gone' {
+    const state = socket.network(Number(entry.wire.networkId));
+    return state === 'down' && isDccChatTarget(String(entry.wire.target ?? '')) ? 'up' : state;
+  }
+
   function pump(): void {
     if (!ready || !entries.some((entry) => entry.state === 'held')) return;
     for (const entry of entries.filter((other) => other.state === 'held')) {
-      if (socket.network(Number(entry.wire.networkId)) === 'gone') {
-        settle(entry, { ok: false, error: 'unknown-network' });
-      }
+      if (networkOf(entry) === 'gone') settle(entry, { ok: false, error: 'unknown-network' });
     }
     if (!entries.some((entry) => entry.state === 'sent')) {
-      const head = entries.find(
-        (entry) => entry.state === 'held' && socket.network(Number(entry.wire.networkId)) === 'up',
-      );
+      const head = entries.find((entry) => entry.state === 'held' && networkOf(entry) === 'up');
       if (head) transmit(head);
     }
     publish();

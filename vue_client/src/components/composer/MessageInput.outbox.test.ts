@@ -61,13 +61,14 @@ async function submit(el: HTMLTextAreaElement, value: string) {
   await flush();
 }
 
-const held = (target: string, text: string): HeldLine => ({
+const held = (target: string, text: string, mayHaveGone = false): HeldLine => ({
   id: text,
   networkId: 1,
   target,
   kind: 'message',
   text,
   at: new Date().toISOString(),
+  mayHaveGone,
 });
 
 const rowsOf = (target: string) =>
@@ -96,6 +97,15 @@ describe('the composer and the outbox', () => {
       'motd: dropped 2 waiting messages',
     ]);
     expect(useToastsStore().items).toEqual([]);
+  });
+
+  it('/flushq does not say a line was not sent when the server may have taken it', async () => {
+    vi.mocked(flushOutbox).mockReturnValue([held('#mango', 'one', true)]);
+    const el = await composer();
+    await submit(el, '/flushq');
+    expect(rowsOf('#mango')[0]).toBe(
+      'error: not sent again, it may already have gone (send queue cleared): one',
+    );
   });
 
   it('/flushq with the socket up adds the held lines to the server’s count', async () => {

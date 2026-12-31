@@ -146,6 +146,7 @@ describe('MessageList — a line held for the socket', () => {
     kind: 'message',
     text,
     at: at(4),
+    mayHaveGone: false,
   });
 
   it('shows in its own buffer, after a message the send queue holds, and goes when it is sent', async () => {

@@ -148,6 +148,26 @@ describe('outbox', () => {
     expect(texts()).toEqual(['b', 'a']);
   });
 
+  it('a DCC chat line does not wait for the network its chat was set up on', () => {
+    const { outbox, state, texts } = rig();
+    state.open = false;
+    void outbox.submit({ type: 'send', networkId: 1, target: '=bob', text: 'over dcc' }, 8000);
+    state.open = true;
+    state.networks[1] = 'down';
+    outbox.socketReady();
+    expect(texts()).toEqual(['over dcc']);
+  });
+
+  it('says of a held line whether a socket was lost with it on it', () => {
+    const { outbox, state, line } = rig();
+    outbox.socketReady();
+    void outbox.submit(line('sent, then lost'), 8000);
+    outbox.socketLost();
+    state.open = false;
+    void outbox.submit(line('never sent'), 8000);
+    expect(outbox.held.value.map((held) => held.mayHaveGone)).toEqual([true, false]);
+  });
+
   it('a line for a network that is gone fails', async () => {
     const { outbox, sent, state, line, track } = rig();
     state.open = false;

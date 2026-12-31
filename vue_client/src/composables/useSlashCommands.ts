@@ -2320,7 +2320,11 @@ export function useSlashCommands(host: SlashCommandHost) {
         networkId,
         target: held.target,
         type: 'error',
-        text: `not sent (send queue cleared): ${held.text}`,
+        // One that was on a socket lost before its ack may be with the server,
+        // which a /flushq made with the socket down cannot reach.
+        text: held.mayHaveGone
+          ? `not sent again, it may already have gone (send queue cleared): ${held.text}`
+          : `not sent (send queue cleared): ${held.text}`,
         time: new Date().toISOString(),
       });
     }
