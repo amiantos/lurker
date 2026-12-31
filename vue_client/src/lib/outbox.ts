@@ -44,9 +44,9 @@ interface Entry {
   timer: ReturnType<typeof setTimeout> | null;
   // 'held' waits for a socket; 'sent' waits for its ack.
   state: 'held' | 'sent';
-  // How many inbound frames the socket had seen when the ack was late and the
-  // socket was asked whether it is alive. Null until then.
-  framesAtProbe: number | null;
+  // The pong that settles a late ack, as a count of the socket's pongs. Null
+  // until the ack is late and the ping has gone.
+  pongDue: number | null;
   // Sockets lost with this line on them and unanswered.
   lost: number;
   at: string;
@@ -55,11 +55,11 @@ interface Entry {
 export interface OutboxSocket {
   // Puts a frame on the socket. False when there is no open socket.
   send(wire: Record<string, unknown>): boolean;
-  // Asks the socket whether it is alive, if nothing is asking already.
-  probe(): void;
-  // How many frames have come in, on any socket. One more than before is the
-  // only proof a socket is alive: a probe gives no verdict from a hidden page.
-  inboundFrames(): number;
+  // Sends a ping and returns how many pongs the socket will have had once it
+  // is answered. Null when it could not go.
+  ping(): number | null;
+  // How many pongs the socket has had.
+  pongs(): number;
   // Whether the line's IRC network can take it. 'down' holds the line: the
   // server is back before its networks are. 'gone' fails it.
   network(networkId: number): 'up' | 'down' | 'gone';
@@ -122,11 +122,12 @@ export function createOutbox(
   // that takes: a hidden page learns neither until it is back on screen.
   function ackLate(entry: Entry): void {
     entry.timer = null;
-    if (entry.framesAtProbe === null) {
-      entry.framesAtProbe = socket.inboundFrames();
-      socket.probe();
-    }
-    if (socket.inboundFrames() === entry.framesAtProbe) {
+    // The server answers in order, so the pong to a ping sent after the line
+    // means the line was not answered. Any other frame may have left the server
+    // before the line reached it, with the ack still on its way: a timeout then
+    // has the user send a line the server took (#1744).
+    if (entry.pongDue === null) entry.pongDue = socket.ping();
+    if (entry.pongDue === null || socket.pongs() < entry.pongDue) {
       entry.timer = setTimeout(() => ackLate(entry), VERDICT_POLL_MS);
       return;
     }
@@ -141,7 +142,7 @@ export function createOutbox(
       return;
     }
     entry.state = 'sent';
-    entry.framesAtProbe = null;
+    entry.pongDue = null;
     entry.timer = setTimeout(() => ackLate(entry), entry.timeoutMs);
   }
 
@@ -175,7 +176,7 @@ export function createOutbox(
         timeoutMs,
         timer: null,
         state: 'held',
-        framesAtProbe: null,
+        pongDue: null,
         lost: 0,
         at: new Date().toISOString(),
       };

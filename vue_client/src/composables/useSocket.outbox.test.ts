@@ -236,6 +236,23 @@ describe('chat lines across a lost socket', () => {
     expect(outboxHeld.value).toEqual([]);
   });
 
+  // #1744: other traffic on a slow link is not the server passing the line over.
+  it('a slow ack is waited for while the ping sent after the line is unanswered', async () => {
+    const ws = await signedInSocket();
+    ws.accept();
+    snapshot(ws);
+    const a = track(socketSendWithAck(line('slow link')));
+    await vi.advanceTimersByTimeAsync(8_100);
+    ws.receive({ kind: 'pong' });
+    ws.receive({ kind: 'names', networkId: 1, target: '#chan', names: [] });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(a.result).toBeNull();
+    ws.receive({ kind: 'send-result', clientId: lines(ws)[0]!.clientId, ok: true });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(a.result).toEqual({ ok: true });
+    expect(lines(ws)).toHaveLength(1);
+  });
+
   it('/flushq drops a held line, which then never goes', async () => {
     const ws = await signedInSocket();
     ws.accept();

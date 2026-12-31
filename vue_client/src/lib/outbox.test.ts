@@ -10,8 +10,8 @@ function rig() {
   const sent: Wire[] = [];
   const state = {
     open: true,
-    frames: 0,
-    probes: 0,
+    pings: 0,
+    pongs: 0,
     networks: { 1: 'up', 2: 'up' } as Record<number, 'up' | 'down' | 'gone'>,
   };
   const outbox = createOutbox({
@@ -20,10 +20,12 @@ function rig() {
       sent.push(wire);
       return true;
     },
-    probe() {
-      state.probes += 1;
+    ping() {
+      if (!state.open) return null;
+      state.pings += 1;
+      return state.pings;
     },
-    inboundFrames: () => state.frames,
+    pongs: () => state.pongs,
     network: (networkId) => state.networks[networkId] ?? 'gone',
   });
   const line = (text: string, networkId = 1): Wire => ({
@@ -223,17 +225,34 @@ describe('outbox', () => {
     expect(texts()).toEqual(['a', 'b']);
   });
 
-  it('a late ack on a socket that then says something is a timeout, as before', async () => {
+  it('a late ack is a timeout once a ping sent after the line is answered', async () => {
     const { outbox, state, line, track } = rig();
     outbox.socketReady();
     const a = track(outbox.submit(line('a'), 8000));
     await vi.advanceTimersByTimeAsync(8000);
-    expect(state.probes).toBe(1);
+    expect(state.pings).toBe(1);
     expect(a.result).toBeNull();
-    // The pong.
-    state.frames += 1;
+    state.pongs += 1;
     await vi.advanceTimersByTimeAsync(250);
     expect(a.result).toEqual({ ok: false, error: 'timeout' });
+  });
+
+  // #1744: on a slow link the ack is behind the pongs to earlier pings, and a
+  // timeout there has the user send the line a second time.
+  it('a late ack is not a timeout on the pong to a ping sent before the line was late', async () => {
+    const { outbox, sent, state, line, track } = rig();
+    outbox.socketReady();
+    // The socket's own pings, one of them still unanswered.
+    state.pings = 2;
+    state.pongs = 1;
+    const a = track(outbox.submit(line('a'), 8000));
+    await vi.advanceTimersByTimeAsync(8000);
+    state.pongs += 1;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(a.result).toBeNull();
+    outbox.handleAck(sent[0]!.clientId, { ok: true });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(a.result).toEqual({ ok: true });
   });
 
   it('a late ack waits on a silent socket, and the line is held when the socket is replaced', async () => {
@@ -258,7 +277,7 @@ describe('outbox', () => {
     const a = track(outbox.submit(line('a'), 8000));
     await vi.advanceTimersByTimeAsync(10 * 60_000);
     expect(a.result).toBeNull();
-    expect(state.probes).toBe(1);
+    expect(state.pings).toBe(1);
   });
 
   it('an answer to a line now held is not taken for the resend', async () => {

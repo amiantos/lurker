@@ -207,9 +207,10 @@ const HEARTBEAT_MS = 15_000;
 // that a request's probe would not.
 const HEARTBEAT_PROBE_TIMEOUT_MS = 20_000;
 let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
-// Every frame in, on any socket. A request whose ack is late reads it to learn
-// whether its socket has said anything since (lib/outbox.ts).
-let inboundFrames = 0;
+// Pings sent and pongs had on the current socket. A line whose ack is late
+// waits for the pong to a ping sent after it (lib/outbox.ts).
+let pingsOut = 0;
+let pongsIn = 0;
 
 function stopHeartbeat(): void {
   if (heartbeatTimer) {
@@ -981,6 +982,7 @@ function handleMessage(raw: string): void {
 }
 
 function dispatchFrame(payload: any): void {
+  if (payload.kind === 'pong') pongsIn += 1;
   if (payload.kind === 'snapshot') {
     applySnapshot(payload.networks, payload.globalIgnores || []);
     // Held lines go now and not on 'open': until this, the networks' states
@@ -1391,6 +1393,8 @@ function open() {
   )
     return;
   socket = new WebSocket(wsUrl());
+  pingsOut = 0;
+  pongsIn = 0;
   socketListeners = new AbortController();
   const opts = { signal: socketListeners.signal };
   const attempt = socket;
@@ -1446,7 +1450,6 @@ function open() {
   socket.addEventListener(
     'message',
     (ev) => {
-      inboundFrames += 1;
       if (pendingProbe) pendingProbe.answered = true;
       handleMessage(ev.data);
       // A network that just came up may have lines waiting on it.
@@ -1517,8 +1520,12 @@ const outbox = createOutbox(
       probeSocket(false);
       return true;
     },
-    probe: () => probeSocket(false),
-    inboundFrames: () => inboundFrames,
+    ping() {
+      if (!sendPing()) return null;
+      armLivenessProbe();
+      return pingsOut;
+    },
+    pongs: () => pongsIn,
     network(networkId) {
       const networks = useNetworksStore();
       if (!networks.states[networkId]) return 'gone';
@@ -1638,7 +1645,13 @@ function probeSocket(fresh = true, windowMs = LIVENESS_PROBE_TIMEOUT_MS): void {
   // No second ping while one is out: any frame answers it, and a burst of
   // requests would spend the server's flood allowance twice as fast.
   if (!fresh && probeUnanswered()) armLivenessProbe(false, windowMs);
-  else if (send({ type: 'ping' })) armLivenessProbe(fresh, windowMs);
+  else if (sendPing()) armLivenessProbe(fresh, windowMs);
+}
+
+function sendPing(): boolean {
+  if (!send({ type: 'ping' })) return false;
+  pingsOut += 1;
+  return true;
 }
 
 function refreshSnapshot() {
