@@ -234,8 +234,9 @@
 
     <MessageList ref="messageListRef" :pending-scroll-id="pendingScrollId" />
     <MemberList v-if="showMembers && hasNicklist" />
-    <!-- Collapsing the list takes the LURKER row's status light with it. -->
-    <ConnectionBanner v-if="!showChannels" class="connection-slot" />
+    <!-- With the list showing too: the LURKER row's status light does not say
+         why lines typed now sit dimmed. -->
+    <ConnectionBanner class="connection-slot" />
     <StatusBar />
     <MessageInput v-if="hasInput" ref="messageInputRef" />
 

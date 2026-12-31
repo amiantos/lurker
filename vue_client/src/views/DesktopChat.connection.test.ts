@@ -3,7 +3,7 @@
 
 // @vitest-environment happy-dom
 
-// Collapsing the buffer list hides the LURKER row's status light; the banner stands in for it.
+// The banner is there whether or not the buffer list, and its status light, is showing.
 
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { mount, type VueWrapper } from '@vue/test-utils';
@@ -48,7 +48,7 @@ describe('DesktopChat — connection banner', () => {
     resetConnectionBanner();
   });
 
-  it('is there only while the buffer list is collapsed', async () => {
+  it('is there with the buffer list showing, and with it collapsed', async () => {
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [{ path: '/buffer/:id', name: 'buffer', component: DesktopChat }],
@@ -56,7 +56,8 @@ describe('DesktopChat — connection banner', () => {
     await router.push('/buffer/9');
     wrapper = mount(DesktopChat, { attachTo: document.body, global: { plugins: [router] } });
     await wrapper.vm.$nextTick();
-    expect(wrapper.find('.connection-banner').exists()).toBe(false);
+    expect(wrapper.find('.connection-banner').exists()).toBe(true);
+    expect(wrapper.find('.connection-banner').classes()).toContain('connection-slot');
 
     useSettingsStore().values['look.layout.show_channel_list'] = false;
     await wrapper.vm.$nextTick();
