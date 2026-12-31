@@ -87,7 +87,7 @@ describe('socketSendWithAck', () => {
   it("resolves with the ACK's data", async () => {
     const ws = await openSocket();
     const pending = socketSendWithAck({ type: 'get-mode-list', networkId: 1 })!;
-    const clientId = ws.sent.at(-1)!.clientId;
+    const clientId = ws.sent.find((frame) => frame.clientId)!.clientId;
     const entries = [{ mask: '*!*@bad', setBy: 'op', setAt: null }];
     ws.deliver({ kind: 'send-result', clientId, ok: true, data: { ok: true, entries } });
     await expect(pending).resolves.toEqual({
@@ -106,7 +106,7 @@ describe('socketSendWithAck', () => {
     );
     await vi.advanceTimersByTimeAsync(8_001);
     expect(settled).toBeNull();
-    const clientId = ws.sent.at(-1)!.clientId;
+    const clientId = ws.sent.find((frame) => frame.clientId)!.clientId;
     ws.deliver({ kind: 'send-result', clientId, ok: false, error: 'no-reply', data: {} });
     await vi.advanceTimersByTimeAsync(0);
     expect(settled).toMatchObject({ ok: false, error: 'no-reply' });
