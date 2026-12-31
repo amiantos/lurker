@@ -110,7 +110,7 @@ import { parseModeSpec, sortByRank, type ModeSpec } from '../../../shared/channe
 import { unixSecondsToIso } from '../../utils/unixTime.js';
 import { wallClockStamp } from '../../utils/timeZone.js';
 import { registerIdent, unregisterIdent, isIdentConfigured } from '../identd.js';
-import { timeIrcEvent } from '../syncWork.js';
+import { timeIrcEvent, timeIrcLine } from '../syncWork.js';
 import { EngineLink, engineConfigured, engineConnectionId } from '../engineLink.js';
 import {
   ENGINE_CLOSE,
@@ -1087,6 +1087,15 @@ export class IrcConnection {
     // a deletion already removed, and a throw from a socket event exits the process.
     // 'socket close' and 'close' are exempt: they release the identd entry and restore slot.
     // Not a raw middleware: irc-framework's would catch every handler's exception.
+    // Every transport hands its lines to this one method, and irc-framework
+    // handles a line synchronously inside it: timed here, a stall line counts
+    // the parsing no listener sees (a NAMES burst is cached member by member
+    // and emitted once, at its end).
+    const connection = (c as unknown as { connection: { addReadBuffer(line: string): void } })
+      .connection;
+    const readLine = connection.addReadBuffer.bind(connection);
+    connection.addReadBuffer = (line: string) =>
+      timeIrcLine(this.network.user_id, () => readLine(line));
     const on = (event: string, listener: (payload: never) => void): void => {
       c.on(event, (payload: unknown) => {
         if (this.disposed) return;

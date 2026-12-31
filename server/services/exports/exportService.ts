@@ -13,6 +13,7 @@ import { EXPORT_TABLES, EXPORT_FORMAT_VERSION, historyFileTables } from '../../d
 import { listAvatarTiles } from '../../db/avatarSets.js';
 import { thumbnailFormat } from '../media/thumbnailFormat.js';
 import { decryptSecret } from '../../utils/secretCrypto.js';
+import { timeSyncWork } from '../syncWork.js';
 
 interface ExportTableDefWithScope {
   scope: string;
@@ -117,7 +118,9 @@ async function* messagesNdjsonGenerator(
   let lastId = 0;
   let processed = 0;
   for (;;) {
-    const rows = pageStmt.all(...params, lastId) as Array<Record<string, unknown> & { id: number }>;
+    const rows = timeSyncWork('export page', () => pageStmt.all(...params, lastId)) as Array<
+      Record<string, unknown> & { id: number }
+    >;
     if (rows.length === 0) break;
     for (const row of rows) {
       lastId = row.id;

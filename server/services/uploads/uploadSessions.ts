@@ -50,6 +50,7 @@ import { getDccStorageLimit } from '../../db/dccStorageLimits.js';
 import { formatBytes } from '../dcc/dcc.js';
 import { findUserById, restrictionsOf } from '../../db/users.js';
 import { UPLOADS_RESTRICTED } from '../../../shared/accountRestrictions.js';
+import { timeSyncWork } from '../syncWork.js';
 
 /** Owner-only, files 0600: an import archive holds the source account's
  *  network passwords. */
@@ -512,7 +513,7 @@ let sweepTimer: ReturnType<typeof setInterval> | null = null;
 export function startUploadSessionSweeper(): void {
   if (sweepTimer) return;
   const run = () =>
-    void sweepUploadSessions().catch((err: unknown) => {
+    void timeSyncWork('upload session sweep', sweepUploadSessions).catch((err: unknown) => {
       console.warn('[lurker] upload session sweep failed:', (err as Error).message);
     });
   run();

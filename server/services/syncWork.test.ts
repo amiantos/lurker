@@ -7,6 +7,7 @@ import {
   describeRecentSyncWork,
   noteSyncWork,
   timeIrcEvent,
+  timeIrcLine,
   timeSyncWork,
 } from './syncWork.js';
 
@@ -59,35 +60,59 @@ describe('syncWork', () => {
   });
 });
 
-describe('timeIrcEvent', () => {
+describe('IRC work', () => {
   const spend = (ms: number) => () => vi.advanceTimersByTime(ms);
 
-  it('sums a turn of short handlers into one piece of work', () => {
-    for (let i = 0; i < 30; i++) timeIrcEvent('quit', 7, spend(10));
-    for (let i = 0; i < 5; i++) timeIrcEvent('join', 2, spend(4));
+  it('sums a turn of short lines into one piece of work', () => {
+    for (let i = 0; i < 30; i++) timeIrcLine(7, () => timeIrcEvent('quit', 7, spend(10)));
+    for (let i = 0; i < 5; i++) timeIrcLine(2, () => timeIrcEvent('join', 2, spend(4)));
     closeIrcTurnForTests();
     expect(describeRecentSyncWork()).toBe(
       'longest work just before: irc x35, mostly quit (2 users, most for 7) (320ms)',
     );
   });
 
-  it('names a single slow event and its user', () => {
-    timeIrcEvent('userlist', 3, spend(900));
+  it('counts the parsing no listener sees', () => {
+    for (let i = 0; i < 20; i++) {
+      timeIrcLine(3, () => {
+        vi.advanceTimersByTime(9);
+        timeIrcEvent('raw', 3, spend(1));
+      });
+    }
+    closeIrcTurnForTests();
+    expect(describeRecentSyncWork()).toBe(
+      'longest work just before: irc x20, mostly parsing (user 3) (200ms)',
+    );
+  });
+
+  it('counts a line once, however many listeners it reaches', () => {
+    timeIrcLine(3, () => {
+      timeIrcEvent('raw', 3, spend(100));
+      timeIrcEvent('userlist', 3, spend(800));
+    });
     closeIrcTurnForTests();
     expect(describeRecentSyncWork()).toBe(
       'longest work just before: irc userlist (user 3) (900ms)',
     );
   });
 
-  it('forgets a quiet turn, and starts the next turn from nothing', () => {
-    timeIrcEvent('privmsg', 1, spend(60));
+  it('takes an event outside any line as work of its own', () => {
+    timeIrcEvent('socket close', 9, spend(300));
     closeIrcTurnForTests();
-    timeIrcEvent('privmsg', 1, spend(60));
+    expect(describeRecentSyncWork()).toBe(
+      'longest work just before: irc socket close (user 9) (300ms)',
+    );
+  });
+
+  it('forgets a quiet turn, and starts the next turn from nothing', () => {
+    timeIrcLine(1, spend(60));
+    closeIrcTurnForTests();
+    timeIrcLine(1, spend(60));
     closeIrcTurnForTests();
     expect(describeRecentSyncWork()).toBeNull();
   });
 
-  it('times an event emitted from inside a handler once, as the outer one', () => {
+  it('times an event emitted from inside a listener once, as the outer one', () => {
     timeIrcEvent('raw', 4, () => {
       vi.advanceTimersByTime(100);
       timeIrcEvent('join', 4, spend(100));
@@ -96,12 +121,14 @@ describe('timeIrcEvent', () => {
     expect(describeRecentSyncWork()).toBe('longest work just before: irc raw (user 4) (200ms)');
   });
 
-  it('still runs and counts a handler that throws', () => {
+  it('still counts a listener that throws', () => {
     expect(() =>
-      timeIrcEvent('mode', 5, () => {
-        vi.advanceTimersByTime(150);
-        throw new Error('boom');
-      }),
+      timeIrcLine(5, () =>
+        timeIrcEvent('mode', 5, () => {
+          vi.advanceTimersByTime(150);
+          throw new Error('boom');
+        }),
+      ),
     ).toThrow('boom');
     closeIrcTurnForTests();
     expect(describeRecentSyncWork()).toBe('longest work just before: irc mode (user 5) (150ms)');
