@@ -14,6 +14,26 @@
     <div class="body">
       <p class="muted">{{ intro }}</p>
       <ul class="rows">
+        <li v-if="named" class="row" :class="{ set: !!ownName }">
+          <label class="headline" for="buffer-settings-name">Name</label>
+          <span class="desc">Shown in place of {{ named.target }}, to you only.</span>
+          <div class="name-field">
+            <input
+              id="buffer-settings-name"
+              v-model="nameDraft"
+              type="text"
+              :maxlength="nameMax"
+              :placeholder="named.target"
+              autocomplete="off"
+              @keydown.enter.prevent="saveName"
+              @blur="saveName"
+            />
+            <button v-if="ownName" type="button" class="btn-secondary" @click="resetName">
+              Reset
+            </button>
+          </div>
+          <span v-if="nameError" class="error">{{ nameError }}</span>
+        </li>
         <template v-for="row in rows" :key="row.opt.key">
           <SettingsRow
             v-if="row.set && !row.pick"
@@ -57,7 +77,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import AppModal from '../AppModal.vue';
 import TabStrip from '../TabStrip.vue';
 import SettingsRow from '../SettingsRow.vue';
@@ -65,6 +85,10 @@ import { useBuffersStore, keyOfId } from '../../stores/buffers.js';
 import { useConfigStore } from '../../stores/config.js';
 import { useNetworksStore } from '../../stores/networks.js';
 import { useSettingsStore } from '../../stores/settings.js';
+import { useNickMetadataStore } from '../../stores/nickMetadata.js';
+import { nameRefusal } from '../../lib/commands/bufferName.js';
+import { isChannelTarget } from '../../../../shared/channels.js';
+import { METADATA_VALUE_MAX_CHARS } from '../../../../shared/metadataKeys.js';
 import type { SettingScope, SettingScopeTarget } from '../../stores/settings.js';
 import { settingHere } from '../../lib/scopedSetting.js';
 import { REGISTRY, getOption, optionEnabled, optionVisible } from '../../utils/settingsRegistry.js';
@@ -207,6 +231,47 @@ function onPick(opt: SettingOption, raw: string): void {
   if (raw === '') void clear(opt.key);
   else void write(opt.key, opt.type === 'bool' ? raw === 'true' : raw);
 }
+
+// The name this buffer is shown under (#1698): the record `/name` writes. A
+// channel or another person has one; a server buffer, the system buffer and a
+// buffer with yourself do not.
+const nickMetadata = useNickMetadataStore();
+const nameMax = METADATA_VALUE_MAX_CHARS['display-name'];
+const named = computed(() => {
+  const target = buffer.value?.target;
+  const networkId = props.networkId;
+  if (tab.value !== 'buffer' || !target || networkId == null || target.startsWith(':')) return null;
+  if (!isChannelTarget(target) && networks.isOwnNick(networkId, target)) return null;
+  return { networkId, target };
+});
+const ownName = computed(() =>
+  named.value
+    ? (nickMetadata.valuesFor(named.value.networkId, named.value.target)?.['display-name'] ?? '')
+    : '',
+);
+const nameDraft = ref(ownName.value);
+const nameError = ref('');
+// The store changes only on the server's echo, which may come from elsewhere.
+watch(ownName, (v) => {
+  nameDraft.value = v;
+  nameError.value = '';
+});
+
+function saveName(): void {
+  if (!named.value) return;
+  const value = nameDraft.value.trim();
+  if (value === ownName.value) return;
+  if (!value) return resetName();
+  const refused = nameRefusal(value);
+  nameError.value = refused ? `${refused[0]!.toUpperCase()}${refused.slice(1)}.` : '';
+  if (!refused) nickMetadata.set(named.value.networkId, named.value.target, 'display-name', value);
+}
+function resetName(): void {
+  if (!named.value) return;
+  nameError.value = '';
+  nameDraft.value = '';
+  if (ownName.value) nickMetadata.reset(named.value.networkId, named.value.target, 'display-name');
+}
 </script>
 
 <style scoped>
@@ -269,5 +334,14 @@ function onPick(opt: SettingOption, raw: string): void {
 }
 select {
   min-width: min(280px, 100%);
+}
+.name-field {
+  display: flex;
+  gap: var(--space-3);
+  width: min(280px, 100%);
+}
+.name-field input {
+  flex: 1;
+  min-width: 0;
 }
 </style>

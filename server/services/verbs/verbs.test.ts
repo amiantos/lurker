@@ -398,7 +398,8 @@ describe('get_nick_metadata / set_nick_metadata (#1449)', () => {
       { key: 'display-name', value: 'x'.repeat(65) },
       { key: 'pronouns', value: 'they/them' }, // not a key set on others
       { key: 'display-name' }, // no value and no reset is not a statement
-      { nick: '#chan', key: 'display-name', value: 'x' }, // a person, not a channel
+      { nick: '#yan', key: 'color', value: '1' }, // a channel takes a name only
+      { nick: '&yan', key: 'display-name', value: null }, // and has none to hide
     ];
     for (const input of refused) {
       expect(() =>
@@ -406,6 +407,27 @@ describe('get_nick_metadata / set_nick_metadata (#1449)', () => {
       ).toThrowError(expect.objectContaining({ code: 'invalid_input' }));
     }
     expect(values('yan')).toEqual({});
+    expect(values('#yan')).toEqual({});
+    expect(values('&yan')).toEqual({});
+  });
+
+  // #1698: the name the caller sees a channel under.
+  it('names a channel, whatever its prefix, and takes the name away', () => {
+    for (const channel of ['#named', '&named', '+named', '!named']) {
+      const set = callVerb('set_nick_metadata', rwCtx(owner.id), {
+        ...on(channel),
+        key: 'display-name',
+        value: 'Side room',
+      }) as { nick: string; values: unknown };
+      expect(set).toMatchObject({ nick: channel, values: { 'display-name': 'Side room' } });
+      expect(values(channel.toUpperCase())).toEqual({ 'display-name': 'Side room' });
+      callVerb('set_nick_metadata', rwCtx(owner.id), {
+        ...on(channel),
+        key: 'display-name',
+        reset: true,
+      });
+      expect(values(channel)).toEqual({});
+    }
   });
 
   it('needs read-write scope and a nick', () => {

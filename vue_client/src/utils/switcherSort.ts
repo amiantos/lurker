@@ -54,6 +54,9 @@ export interface SwitcherMatchable {
   // The channel / DM name, '[server]' or '[system]'.
   label: string;
   networkName: string;
+  // A second name the row answers to: the channel's real one, under a name of
+  // the user's own (#1698).
+  alias?: string;
 }
 
 // Every whitespace-separated word of `q` must appear in the row's name or its
@@ -67,7 +70,7 @@ export function matchSwitcherRows<T extends SwitcherMatchable>(
   const byName: T[] = [];
   const byNetwork: T[] = [];
   for (const r of rows) {
-    const label = r.label.toLowerCase();
+    const label = r.alias ? `${r.label} ${r.alias}`.toLowerCase() : r.label.toLowerCase();
     if (words.every((w) => label.includes(w))) {
       byName.push(r);
       continue;

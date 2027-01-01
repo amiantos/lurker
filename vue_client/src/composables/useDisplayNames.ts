@@ -7,6 +7,8 @@
 import { computed } from 'vue';
 import { useNetworksStore } from '../stores/networks.js';
 import { useSettingsStore } from '../stores/settings.js';
+import { useNickMetadataStore } from '../stores/nickMetadata.js';
+import { isChannelTarget } from '../../../shared/channels.js';
 import { stripFormatting } from '../../../shared/textMatch.js';
 
 type Networks = ReturnType<typeof useNetworksStore>;
@@ -42,6 +44,15 @@ export function plainDisplayNameIn(
   if (!name) return null;
   const plain = stripFormatting(name).trim();
   return plain ? plain : null;
+}
+
+// The name the user gave a channel (#1698), plain, or null. Not behind
+// look.nick.display_names: nobody else chose it.
+export function channelNameIn(networkId: NetworkId, target: string): string | null {
+  if (networkId == null || !isChannelTarget(target)) return null;
+  const name = useNickMetadataStore().valuesFor(networkId, target)?.['display-name'];
+  const plain = name ? stripFormatting(name).trim() : '';
+  return plain || null;
 }
 
 export function useDisplayNames() {

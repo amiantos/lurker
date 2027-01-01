@@ -636,6 +636,14 @@ replaces the field, `null` removes it, a colour slot paints
 `palette[slot % palette.length]` ahead of any `color`. `userMetadata` itself is
 never rewritten, so a profile view can show "theirs" beside "yours".
 
+**A row whose `nick` is a channel** (`#`, `&`, `+` or `!`) is the name the
+account gave that channel (#1698, 2.10.0): its only key is `display-name`,
+always a string. Show it in place of the channel's name wherever a buffer is
+listed, keep sorting and lookups on the real name, and keep the real name
+within reach (a tooltip, a second line). It is set and cleared with the same
+`set-nick-metadata` (`value` a string, or `reset: true`); `null` and the other
+keys are refused for a channel. An older client ignores the row.
+
 ⚠ **A relayed author gets none of it.** A line a relay bot carried in (the one
 you show under the remote person's name) belongs to someone on another
 network: give it no display name, avatar, colour or time zone from

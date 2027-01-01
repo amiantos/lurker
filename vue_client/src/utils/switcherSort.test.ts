@@ -129,6 +129,17 @@ describe('matchSwitcherRows', () => {
     expect(names(byNetwork)).toEqual(['libera/#senpai', 'libera/#soju', 'libera/[server]']);
   });
 
+  // #1698: a channel under a name of the user's own answers to both.
+  it('a row with an alias matches by either name', () => {
+    const named = [
+      { networkName: 'libera', label: 'Side room', alias: '#senpai' },
+      ...rows.slice(1),
+    ];
+    expect(matchSwitcherRows(named, 'side').byName).toEqual([named[0]]);
+    expect(matchSwitcherRows(named, 'senp').byName).toEqual([named[0]]);
+    expect(matchSwitcherRows(named, 'room senp').byName).toEqual([named[0]]);
+  });
+
   it('every word must match, each against name or network', () => {
     const { byName, byNetwork } = matchSwitcherRows(rows, 'lib sen');
     expect(names(byName)).toEqual([]);

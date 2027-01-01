@@ -53,7 +53,11 @@ import { useDraftStore } from '../../stores/drafts.js';
 import { useIgnoresStore } from '../../stores/ignores.js';
 import { useSettingsStore } from '../../stores/settings.js';
 import { useBufferActions } from '../../composables/useBufferActions.js';
-import { displayNamesEnabled, plainDisplayNameIn } from '../../composables/useDisplayNames.js';
+import {
+  channelNameIn,
+  displayNamesEnabled,
+  plainDisplayNameIn,
+} from '../../composables/useDisplayNames.js';
 import { unreadLabel } from '../../utils/unreadLabel.js';
 import {
   isPeerOffline as derivePeerOffline,
@@ -112,7 +116,12 @@ const row = computed(() => {
     !!networks.states[buf.networkId]?.dccChats &&
     !networks.isDccChatLive(buf.networkId, buf.target);
 
+  // A channel under a name of the user's own (#1698) keeps its real one in the
+  // tooltip.
+  const ownName = channelNameIn(buf.networkId, buf.target);
+
   let title: string | undefined;
+  if (ownName) title = buf.target;
   if (dccChatClosed) title = `DCC chat with ${dccChatPeer(buf.target)} is not connected`;
   else if (peerOffline) title = `${buf.target} is offline`;
   else if (peerAway) title = `${buf.target} is away`;
@@ -123,13 +132,13 @@ const row = computed(() => {
 
   return {
     isServer,
-    // A DM shows the peer's display name when one is set (#607); key and sort
-    // stay on the target.
+    // A DM shows the peer's display name when one is set (#607), a channel the
+    // user's name for it (#1698); key and sort stay on the target.
     label:
       isDm && buf.networkId != null
         ? (plainDisplayNameIn(networks, displayNamesEnabled(settings), buf.networkId, buf.target) ??
           buf.target)
-        : buf.target,
+        : (ownName ?? buf.target),
     hasDraft: buf.networkId != null && drafts.hasDraft(buf.networkId, buf.target),
     highlightDot: buf.highlighted > 0 && display !== 'off',
     count,

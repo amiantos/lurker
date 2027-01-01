@@ -14,6 +14,7 @@ import { useBuffersStore } from '../../stores/buffers.js';
 import { useConfigStore } from '../../stores/config.js';
 import { useNetworksStore } from '../../stores/networks.js';
 import { useSettingsStore } from '../../stores/settings.js';
+import { useNickMetadataStore } from '../../stores/nickMetadata.js';
 
 vi.mock('../../api.js', () => ({
   api: vi.fn<(path: string, opts?: unknown) => Promise<unknown>>(),
@@ -130,5 +131,77 @@ describe('BufferSettingsModal', () => {
     await select(w, 'Send typing notifications').setValue('false');
     await flushPromises();
     expect(w.find('.error').text()).toBe('unknown buffer');
+  });
+
+  // #1698: the name the buffer is shown under, the record `/name` writes.
+  describe('the Name row', () => {
+    const input = (w: VueWrapper) => w.find('#buffer-settings-name');
+    // The store's own sends are covered in its test; here, what it is asked.
+    function spy() {
+      const store = useNickMetadataStore();
+      return {
+        set: vi.spyOn(store, 'set').mockImplementation(() => {}),
+        reset: vi.spyOn(store, 'reset').mockImplementation(() => {}),
+      };
+    }
+
+    it('names the channel on Enter, and follows the server’s echo', async () => {
+      seed();
+      const { set } = spy();
+      const w = open();
+      await input(w).setValue('  Side room ');
+      await input(w).trigger('keydown', { key: 'Enter' });
+      expect(set.mock.calls).toEqual([[NET, '#lurker', 'display-name', 'Side room']]);
+      expect(w.find('.name-field button').exists()).toBe(false);
+      useNickMetadataStore().applyUpdate(NET, '#lurker', { 'display-name': 'Elsewhere' });
+      await flushPromises();
+      expect((input(w).element as HTMLInputElement).value).toBe('Elsewhere');
+      expect(w.find('.name-field button').exists()).toBe(true);
+    });
+
+    it('an emptied field, or Reset, goes back to the real name', async () => {
+      seed();
+      useNickMetadataStore().applyUpdate(NET, '#lurker', { 'display-name': 'Side room' });
+      const { set, reset } = spy();
+      const w = open();
+      expect((input(w).element as HTMLInputElement).value).toBe('Side room');
+      const asked = [NET, '#lurker', 'display-name'];
+      await input(w).setValue('');
+      await input(w).trigger('blur');
+      expect(reset.mock.calls).toEqual([asked]);
+      await input(w).setValue('Side room');
+      await w.find('.name-field button').trigger('click');
+      expect(reset.mock.calls).toEqual([asked, asked]);
+      expect(set).not.toHaveBeenCalled();
+    });
+
+    it('says why a name is refused, and sends nothing', async () => {
+      seed();
+      const { set, reset } = spy();
+      const w = open();
+      await input(w).setValue('\x02\x0f');
+      await input(w).trigger('blur');
+      expect(set).not.toHaveBeenCalled();
+      expect(reset).not.toHaveBeenCalled();
+      expect(w.find('.row .error').text()).toBe('That name is only formatting codes.');
+    });
+
+    it('is not offered on the network tab, a server buffer, or a buffer with yourself', async () => {
+      seed();
+      const w = open('network');
+      expect(input(w).exists()).toBe(false);
+      w.unmount();
+
+      for (const target of [':server:1', 'me']) {
+        seed();
+        const networks = useNetworksStore();
+        networks.states = { [NET]: { state: 'connected', nick: 'Me' } } as never;
+        useBuffersStore().buffers[String(BUF)]!.target = target;
+        const again = open();
+        expect(input(again).exists()).toBe(false);
+        again.unmount();
+      }
+      wrapper = null;
+    });
   });
 });

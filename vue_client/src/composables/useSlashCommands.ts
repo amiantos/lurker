@@ -47,6 +47,7 @@ import {
   parseTzCommand,
 } from '../lib/commands/metadata.js';
 import { parseNickMetaCommand } from '../lib/commands/nickMetadata.js';
+import { parseNameCommand } from '../lib/commands/bufferName.js';
 import { useNickMetadataStore } from '../stores/nickMetadata.js';
 import { METADATA_COLOR_KEY, normalizeMetadataColor } from '../../../shared/metadataKeys.js';
 import { parseAvatarsCommand } from '../lib/commands/avatars.js';
@@ -2392,6 +2393,40 @@ export function useSlashCommands(host: SlashCommandHost) {
     return true;
   }
 
+  // The name a channel or a person is shown under (#1698): the same record
+  // `/nickmeta <nick> name` writes.
+  function cmdName(networkId: number | null, target: string, argLine: string): boolean {
+    const reply = (msg: string) => localInfo(networkId, target, msg);
+    if (networkId == null || target.startsWith(':')) {
+      reply('/name: only a channel or a private message can be named.');
+      return true;
+    }
+    if (!isChannelTarget(target) && networks.isOwnNick(networkId, target)) {
+      reply('/name is for other people; yours is /displayname.');
+      return true;
+    }
+    const parsed = parseNameCommand(argLine);
+    if ('error' in parsed) {
+      reply(parsed.error);
+      return true;
+    }
+    if (parsed.op === 'reset') {
+      nickMetadata.reset(networkId, target, 'display-name');
+      reply(`${target} is shown under its real name.`);
+    } else {
+      nickMetadata.set(networkId, target, 'display-name', parsed.value);
+      // A person's name is a display name, which a setting can turn off.
+      const off =
+        !isChannelTarget(target) && settings.effective('look.nick.display_names') === false;
+      reply(
+        off
+          ? `${target} is named ${parsed.value}, shown once look.nick.display_names is on.`
+          : `${target} is now shown as ${parsed.value}. /name alone goes back.`,
+      );
+    }
+    return true;
+  }
+
   // IRCv3 metadata (#607) on own keys. A change is saved per network (#1189):
   // by the server as it goes out, or by REST when the network isn't connected,
   // to be set at the next connect.
@@ -3014,6 +3049,8 @@ export function useSlashCommands(host: SlashCommandHost) {
       case 'category':
       case 'cat':
         return runCategory(argLine, networkId, target);
+      case 'name':
+        return cmdName(networkId, target, argLine);
       case 'number':
         return runNumber(argLine, networkId, target);
       case 'go':

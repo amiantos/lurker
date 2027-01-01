@@ -66,6 +66,7 @@ import { useNickColors } from '../composables/useNickColors.js';
 import { flattenBufferOrder, bufferSortKey } from '../utils/bufferOrder.js';
 import { matchSwitcherRows, smartSortRows } from '../utils/switcherSort.js';
 import { isChannelTarget } from '../../../shared/channels.js';
+import { channelNameIn } from '../composables/useDisplayNames.js';
 import { VIRTUAL_BUFFERS } from '../lib/virtualBuffers.js';
 import { isImeKey, useImeSafeInput } from '../composables/useImeSafeInput.js';
 import { XIcon } from '@lucide/vue';
@@ -76,6 +77,7 @@ interface Row {
   target: string;
   networkName: string;
   label: string;
+  alias?: string;
   unread: number;
   highlighted: number;
   // The buffer's `/number` (#1734), null without one.
@@ -149,11 +151,13 @@ const allRows = computed<Row[]>(() => {
     const net = netById(entry.networkId);
     const buf = buffers.byKey(entry.key);
     const isServer = isServerTarget(entry.target as string);
+    const ownName = channelNameIn(entry.networkId, entry.target as string);
     return {
       networkId: entry.networkId,
       target: entry.target,
       networkName: net?.name || `net:${entry.networkId}`,
-      label: isServer ? '[server]' : entry.target,
+      label: isServer ? '[server]' : (ownName ?? entry.target),
+      ...(ownName ? { alias: entry.target as string } : {}),
       unread: buf?.unread || 0,
       highlighted: buf?.highlighted || 0,
       number: numbers.numberOf(buf?.id),
