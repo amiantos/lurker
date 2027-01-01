@@ -165,6 +165,8 @@ describe('what comes out', () => {
       expect(read('cbc', 'abcdefg\x0f')).toBe('abcdefg\x0f');
       // A CTCP filling its blocks keeps its closing byte.
       expect(read('cbc', '\x01PING 1\x01')).toBe('\x01PING 1\x01');
+      // So does one after other text.
+      expect(read('cbc', 'hi\x01PING\x01')).toBe('hi\x01PING\x01');
       // One byte of padding after it is still padding.
       expect(read('cbc', '\x01ACTION waves!\x01\x01')).toBe('\x01ACTION waves!\x01');
     });
