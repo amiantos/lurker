@@ -124,12 +124,26 @@ export function encryptFish(key: string, mode: FishMode, text: string, iv?: Uint
 
 const utf8 = new TextDecoder('utf-8', { fatal: true });
 
+// Some senders pad as PKCS#7 does, n bytes of value n, where FiSH pads with
+// zeros (#1755); the bytes would print as boxes. Read only off a line with no
+// NUL, which zero padding leaves only when the text fills its last block. A
+// zero-padded text that does, and ends in what reads as padding, loses only
+// control characters; a CTCP's closing \x01 is kept.
+function pkcsPaddingLength(data: Uint8Array): number {
+  const n = data[data.length - 1]!;
+  if (n < 1 || n > BLOCK_BYTES) return 0;
+  for (let i = data.length - n; i < data.length; i++) if (data[i] !== n) return 0;
+  if (n === 1 && data[0] === 1) return 0;
+  return n;
+}
+
 // Zero padding is cut at the first NUL, as every client does. Bytes that are
 // not UTF-8 are read as Latin-1, for old clients. Line breaks are replaced so a
 // decrypted line cannot become two.
 function plainText(data: Uint8Array): string {
   const nul = data.indexOf(0);
-  const bytes = nul < 0 ? data : data.subarray(0, nul);
+  const bytes =
+    nul < 0 ? data.subarray(0, data.length - pkcsPaddingLength(data)) : data.subarray(0, nul);
   let text: string;
   try {
     text = utf8.decode(bytes);
