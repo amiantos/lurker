@@ -133,6 +133,45 @@ describe('what comes out', () => {
     expect(decryptFish('k', body)?.text).toBe('café  PRIVMSG');
   });
 
+  // #1755: a bot padding as PKCS#7 does, n bytes of value n, where FiSH writes zeros.
+  describe('from a sender that pads as PKCS#7', () => {
+    // A text that fills its blocks gets no zeros from encryptFish, so the
+    // padding written here is the line's own.
+    const pkcs = (text: string) => {
+      const n = 8 - (Buffer.byteLength(text, 'utf8') % 8);
+      return text + String.fromCharCode(n).repeat(n);
+    };
+    const read = (mode: 'ecb' | 'cbc', plain: string) =>
+      decryptFish('secret', fishBody(encryptFish('secret', mode, plain))!)?.text;
+
+    it('drops the padding, at every length of it, in both modes', () => {
+      for (const mode of ['ecb', 'cbc'] as const) {
+        for (let len = 0; len <= 17; len++) {
+          const text = 'Logged in as: bob'.slice(0, len);
+          expect(read(mode, pkcs(text))).toBe(text);
+        }
+      }
+    });
+
+    it('leaves what only looks like it', () => {
+      // Zero padded: the NUL ends the text, whatever follows.
+      const bf = new Blowfish(Buffer.from('secret'));
+      const zeroed = Uint8Array.from([0x68, 0x69, 0, 0, 0, 0, 2, 2]);
+      const body = `*${Buffer.concat([Buffer.alloc(8), bf.cbcEncrypt(zeroed, new Uint8Array(8))]).toString('base64')}`;
+      expect(decryptFish('secret', body)?.text).toBe('hi');
+      // The wrong count of a byte.
+      expect(read('cbc', 'abcdef\x05\x05')).toBe('abcdef\x05\x05');
+      // A byte no block is long enough for.
+      expect(read('cbc', 'abcdefg\x0f')).toBe('abcdefg\x0f');
+      // A CTCP filling its blocks keeps its closing byte.
+      expect(read('cbc', '\x01PING 1\x01')).toBe('\x01PING 1\x01');
+      // So does one after other text.
+      expect(read('cbc', 'hi\x01PING\x01')).toBe('hi\x01PING\x01');
+      // One byte of padding after it is still padding.
+      expect(read('cbc', '\x01ACTION waves!\x01\x01')).toBe('\x01ACTION waves!\x01');
+    });
+  });
+
   it('is noise under the wrong key, not an error', () => {
     const body = fishBody(encryptFish('right', 'ecb', 'the plain text'))!;
     const wrong = decryptFish('wrong', body);
