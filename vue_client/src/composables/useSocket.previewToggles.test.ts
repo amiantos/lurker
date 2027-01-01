@@ -161,4 +161,68 @@ describe('preview toggle re-prime survives a route change (#693)', () => {
 
     expect(primePreviews).not.toHaveBeenCalled();
   });
+
+  // #1768: the settings are read per buffer, so one switched on for a buffer
+  // or its network primes those buffers and no others.
+  function twoBuffers() {
+    const buffers = useBuffersStore();
+    buffers.buffers = {
+      '10': {
+        key: '10',
+        id: 10,
+        networkId: 1,
+        target: '#a',
+        messages: [{ id: 1, type: 'message', text: 'https://e.test/a', target: '#a' }],
+      },
+      '20': {
+        key: '20',
+        id: 20,
+        networkId: 2,
+        target: '#b',
+        messages: [{ id: 2, type: 'message', text: 'https://e.test/b', target: '#b' }],
+      },
+    } as unknown as typeof buffers.buffers;
+  }
+
+  async function wired() {
+    const chat = mount(RouteView);
+    await nextTick();
+    chat.unmount();
+    await nextTick();
+    primePreviews.mockClear();
+  }
+
+  it('primes only the buffer a setting was switched on for', async () => {
+    const settings = seed();
+    twoBuffers();
+    await wired();
+
+    settings.applyScopedRemote({ bufferId: 10, changes: { 'chat.link_previews.enabled': true } });
+    await nextTick();
+
+    expect(primePreviews.mock.calls.map(([texts]) => texts)).toEqual([['https://e.test/a']]);
+  });
+
+  it('primes the buffers of a network a setting was switched on for', async () => {
+    const settings = seed();
+    twoBuffers();
+    await wired();
+
+    settings.applyScopedRemote({ networkId: 2, changes: { 'chat.inline_media.enabled': true } });
+    await nextTick();
+
+    expect(primePreviews.mock.calls.map(([texts]) => texts)).toEqual([['https://e.test/b']]);
+  });
+
+  it('leaves a buffer switched off alone when the setting goes on everywhere', async () => {
+    const settings = seed();
+    twoBuffers();
+    settings.scoped = { networks: {}, buffers: { 10: { 'chat.link_previews.enabled': false } } };
+    await wired();
+
+    settings.values = { ...settings.values, 'chat.link_previews.enabled': true };
+    await nextTick();
+
+    expect(primePreviews.mock.calls.map(([texts]) => texts)).toEqual([['https://e.test/b']]);
+  });
 });

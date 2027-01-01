@@ -114,6 +114,7 @@ describe('useNetworkActions serverBufferItems', () => {
       'Edit Network',
       'Edit Profile…',
       'Disconnect',
+      'Network Settings…',
       '-',
       '[Notifications]',
       'Highlights only',

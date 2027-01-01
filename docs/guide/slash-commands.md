@@ -62,7 +62,14 @@ a reason, a message. Escape puts it away until you start another command.
   Lurker offers it once the network confirms the login, on a network with no
   password saved or one whose saved password no longer works. The network has
   to support SASL, which is how Lurker logs in with it.
-- `/set`, `/get` — read and change settings from the keyboard.
+- `/set`, `/get` — read and change settings from the keyboard. `/unset <key>`
+  puts one back to its default.
+- `/set -buffer <key> <value>` changes a setting for the buffer you are in
+  only, and `/set -network` for its whole network: typing notifications, the
+  message layout, avatars, which events show, link previews and inline media.
+  `/unset -buffer <key>` or `/unset -network <key>` clears it. `/set -buffer`
+  on its own lists what can be set and what each is here. The same settings are
+  under **Buffer Settings…** in a buffer's menu.
 - `/away [message]` — set your away status on the current network; `/back` (or
   `/away` with no message) clears it. Add `-all` for every network. The **Scope
   away to all networks by default** setting flips this, and `-one` then limits it

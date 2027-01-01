@@ -179,6 +179,32 @@ export function migrate() {
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
     );
 
+    -- A setting's value for one network or one buffer (#1768), for the keys the
+    -- registry gives a scope. A buffer's row wins over its network's, which
+    -- wins over user_settings. Values are JSON, as in user_settings.
+    CREATE TABLE IF NOT EXISTS network_settings (
+      user_id INTEGER NOT NULL,
+      network_id INTEGER NOT NULL,
+      key TEXT NOT NULL,
+      value TEXT NOT NULL,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      PRIMARY KEY (user_id, network_id, key),
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (network_id) REFERENCES networks(id) ON DELETE CASCADE
+    );
+    CREATE TABLE IF NOT EXISTS buffer_settings (
+      user_id INTEGER NOT NULL,
+      buffer_id INTEGER NOT NULL,
+      key TEXT NOT NULL,
+      value TEXT NOT NULL,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      PRIMARY KEY (user_id, buffer_id, key),
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (buffer_id) REFERENCES buffers(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_buffer_settings_buffer ON buffer_settings(buffer_id);
+    CREATE INDEX IF NOT EXISTS idx_network_settings_network ON network_settings(network_id);
+
     -- A highlight rule marks a matching message (line accent + sidebar dot).
     -- pattern is the keyword/regex (NULL for a pure mask rule); mask is an
     -- optional nick!user@host glob that highlights every message from matching

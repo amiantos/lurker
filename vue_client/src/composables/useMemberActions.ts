@@ -18,7 +18,7 @@ import {
   UserXIcon,
 } from '@lucide/vue';
 import type { ContextMenuItem } from './useContextMenu.js';
-import { useBuffersStore } from '../stores/buffers.js';
+import { idFor, useBuffersStore } from '../stores/buffers.js';
 import { useFavoritesStore } from '../stores/favorites.js';
 import { useNickNotesStore } from '../stores/nickNotes.js';
 import { useWhoisStore } from '../stores/whois.js';
@@ -169,7 +169,10 @@ export function useMemberActions(): MemberActionsAPI {
                   type: 'open-buffer',
                   networkId: ctx.networkId,
                   target: nick,
-                  countBy: historyCountBy(),
+                  countBy: historyCountBy({
+                    networkId: ctx.networkId,
+                    bufferId: idFor(ctx.networkId, nick),
+                  }),
                 });
                 favorites.favorite(ctx.networkId, nick);
               },

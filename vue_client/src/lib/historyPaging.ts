@@ -10,6 +10,7 @@
 // this client. It asks as `all` does and can still see a short page.
 
 import { useSettingsStore } from '../stores/settings.js';
+import type { SettingScope } from '../stores/settings.js';
 import { useViewport } from '../composables/useViewport.js';
 import { asEventMode, eventModeKey, pageUnitFor } from '../../../shared/eventFilter.js';
 import type { EventMode, PageUnit } from '../../../shared/eventFilter.js';
@@ -17,20 +18,23 @@ import type { EventMode, PageUnit } from '../../../shared/eventFilter.js';
 export type HistoryCountBy = PageUnit;
 
 /**
- * The tier is device-scoped. Safe outside a component setup: useViewport's
- * isMobile is a module-level ref.
+ * The tier is device-scoped, except where one is set for the buffer or its
+ * network (#1768): that one holds on a phone and a desktop alike. Safe outside
+ * a component setup: useViewport's isMobile is a module-level ref.
  */
-export function currentEventMode(): EventMode {
+export function currentEventMode(scope?: SettingScope | null): EventMode {
   const settings = useSettingsStore();
   const { isMobile } = useViewport();
-  return asEventMode(settings.effective(eventModeKey(isMobile.value)));
+  return asEventMode(
+    settings.scopedValue('chat.events', scope) ?? settings.effective(eventModeKey(isMobile.value)),
+  );
 }
 
 // 'event' until settings load, when `effective` would answer the registry
 // default: a wrong 'renderable' with consolidation off returns up to the
 // server's whole scan window, a wrong 'event' only a short first page.
-export function historyCountBy(): HistoryCountBy {
+export function historyCountBy(scope?: SettingScope | null): HistoryCountBy {
   const settings = useSettingsStore();
   if (!settings.loaded) return 'event';
-  return pageUnitFor(currentEventMode(), !!settings.effective('chat.consolidate_joins'));
+  return pageUnitFor(currentEventMode(scope), !!settings.effective('chat.consolidate_joins'));
 }

@@ -162,3 +162,73 @@ describe('DELETE /api/settings/:key', () => {
     expect(res.body.values['look.font.size']).toBeUndefined();
   });
 });
+
+// A value for one network or one buffer (#1768).
+describe('PATCH /api/settings/scoped', () => {
+  let networkId: number;
+  let bufferId: number;
+
+  beforeAll(async () => {
+    const { createNetwork } = await import('../db/networks.js');
+    const { ensureOpen } = await import('../db/buffers.js');
+    networkId = createNetwork(user.id, {
+      name: 'n',
+      host: 'h',
+      port: 6697,
+      tls: true,
+      nick: 'me',
+    })!.id;
+    bufferId = ensureOpen(user.id, networkId, '#here').record.id;
+  });
+
+  it('sets and clears a value, and the bootstrap carries it', async () => {
+    const set = await agent
+      .patch('/api/settings/scoped')
+      .send({ bufferId, changes: { 'chat.send_typing_notifications': false } });
+    expect(set.status).toBe(200);
+    expect(set.body.scoped.buffers[bufferId]).toEqual({ 'chat.send_typing_notifications': false });
+    await agent
+      .patch('/api/settings/scoped')
+      .send({ networkId, changes: { 'chat.events': 'none' } });
+
+    const boot = await agent.get('/api/settings/bootstrap');
+    expect(boot.body.scoped).toEqual({
+      networks: { [networkId]: { 'chat.events': 'none' } },
+      buffers: { [bufferId]: { 'chat.send_typing_notifications': false } },
+    });
+    // The user's own values are untouched.
+    expect(boot.body.values['chat.events']).toBeUndefined();
+
+    const cleared = await agent
+      .patch('/api/settings/scoped')
+      .send({ bufferId, resets: ['chat.send_typing_notifications'] });
+    expect(cleared.body.scoped.buffers).toEqual({});
+  });
+
+  it('needs exactly one of networkId and bufferId, as an integer', async () => {
+    const changes = { 'chat.events': 'none' };
+    for (const body of [
+      { changes },
+      { networkId, bufferId, changes },
+      { bufferId: 'x', changes },
+      { networkId: 1.5, changes },
+    ]) {
+      const res = await agent.patch('/api/settings/scoped').send(body);
+      expect({ body, status: res.status }).toEqual({ body, status: 400 });
+    }
+  });
+
+  it('refuses an empty request, a key with no scope and a buffer that is not theirs', async () => {
+    expect((await agent.patch('/api/settings/scoped').send({ bufferId })).status).toBe(400);
+    const unscoped = await agent
+      .patch('/api/settings/scoped')
+      .send({ bufferId, changes: { 'look.font.size': 16 } });
+    expect(unscoped.status).toBe(400);
+    expect(unscoped.body.key).toBe('look.font.size');
+    const missing = await agent
+      .patch('/api/settings/scoped')
+      .send({ bufferId: 999999, changes: { 'chat.events': 'none' } });
+    expect(missing.status).toBe(400);
+    expect(missing.body.error).toBe('unknown buffer');
+  });
+});

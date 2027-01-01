@@ -19,6 +19,7 @@ import { useCategoriesStore } from '../stores/categories.js';
 import { useBufferNumbersStore } from '../stores/bufferNumbers.js';
 import { useNicklistCollapseStore } from '../stores/nicklistCollapse.js';
 import { useChannelNotifyStore } from '../stores/channelNotify.js';
+import { useSettingsStore } from '../stores/settings.js';
 
 /** A store of this client's own state, keyed by the buffer's key
  *  (`Buffer.key`). A rename does not change it, so only the buffer's end
@@ -60,6 +61,7 @@ const idKeyed: Array<() => IdKeyedParticipant> = [
   () => useFavoritesStore(),
   () => useCategoriesStore(),
   () => useBufferNumbersStore(),
+  () => useSettingsStore(),
 ];
 
 function sweep(key: string): void {

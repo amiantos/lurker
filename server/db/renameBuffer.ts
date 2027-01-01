@@ -116,6 +116,10 @@ const adoptNicklistStmt = db.prepare(
 const adoptNotifyStmt = db.prepare(
   `UPDATE OR IGNORE channel_notify_settings SET buffer_id = ? WHERE buffer_id = ?`,
 );
+// The survivor keeps its own value for a setting; one only the absorbed row had moves (#1768).
+const adoptSettingsStmt = db.prepare(
+  `UPDATE OR IGNORE buffer_settings SET buffer_id = ? WHERE buffer_id = ?`,
+);
 const adoptDraftStmt = db.prepare(
   `UPDATE OR IGNORE user_drafts SET buffer_id = ? WHERE buffer_id = ?`,
 );
@@ -178,6 +182,7 @@ export function absorbBufferRow(
   adoptNumberStmt.run(survivor.id, absorbed.id);
   adoptNicklistStmt.run(survivor.id, absorbed.id);
   adoptNotifyStmt.run(survivor.id, absorbed.id);
+  adoptSettingsStmt.run(survivor.id, absorbed.id);
   adoptDraftStmt.run(survivor.id, absorbed.id);
   if (sameConversation) {
     mergeChannelPropsStmt.run({ survivor: survivor.id, absorbed: absorbed.id });

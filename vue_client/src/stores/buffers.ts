@@ -20,6 +20,7 @@ import { seenEventCursor } from '../lib/seenEventCursor.js';
 import { SYSTEM_KEY, VIRTUAL_BUFFERS } from '../lib/virtualBuffers.js';
 import { setUnreadDividerShown, unreadDividerShown } from '../lib/unreadDivider.js';
 import { historyCountBy } from '../lib/historyPaging.js';
+import { scopeOf } from './settings.js';
 import { readerPlace } from '../lib/readerPlace.js';
 import { isChannelTarget, isDccChatTarget } from '../../../shared/channels.js';
 import { foldName, folderFor, sameName } from '../utils/foldName.js';
@@ -943,7 +944,7 @@ export const useBuffersStore = defineStore('buffers', {
         ...(nearest ? { nearest } : {}),
         token,
         limit: halfLimit,
-        countBy: historyCountBy(),
+        countBy: historyCountBy(scopeOf(buf)),
       });
       // A failed send gets no reply to clear the loading flag. Detached returns
       // to its prior state, since an earlier jump may have set it.
@@ -1027,7 +1028,7 @@ export const useBuffersStore = defineStore('buffers', {
         bufferId: buf.id,
         token,
         limit,
-        countBy: historyCountBy(),
+        countBy: historyCountBy(scopeOf(buf)),
       });
       // A closed socket sends no reply to clear loadingHistory, which would
       // block every fetch guard until failInFlightHistory ran.
@@ -1078,7 +1079,10 @@ export const useBuffersStore = defineStore('buffers', {
         // name-first.
         bufferId: idFor(networkId, target),
         // The reply re-seeds history, so it is a first screenful like any hydrate (§8).
-        countBy: historyCountBy(),
+        countBy: historyCountBy({
+          networkId: Number(networkId),
+          bufferId: idFor(networkId, target),
+        }),
       });
       if (!sent) {
         clearTimeout(pendingOpens.get(key)!);

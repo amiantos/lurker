@@ -4,12 +4,13 @@
 import { computed } from 'vue';
 import { useConfigStore } from '../stores/config.js';
 import { useSettingsStore } from '../stores/settings.js';
+import type { SettingScope } from '../stores/settings.js';
 
 /**
  * Which lines' bodies go through MessageBody (text, inline media, link
  * previews) rather than straight to RenderSegments.
  */
-export function usePreviewBody() {
+export function usePreviewBody(scope: () => SettingScope | null = () => null) {
   const config = useConfigStore();
   const settings = useSettingsStore();
 
@@ -20,8 +21,8 @@ export function usePreviewBody() {
   const previewsActive = computed(
     () =>
       config.linkPreviews &&
-      (settings.effective('chat.inline_media.enabled') === true ||
-        settings.effective('chat.link_previews.enabled') === true),
+      (settings.effectiveFor('chat.inline_media.enabled', scope()) === true ||
+        settings.effectiveFor('chat.link_previews.enabled', scope()) === true),
   );
 
   /**

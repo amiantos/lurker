@@ -6613,7 +6613,9 @@ export class IrcConnection {
   // private → the peer's buffer; server → the server buffer; auto → the peer's
   // buffer only if its row is open (never inferred from history, #439).
   noticeHome(peer: string): string {
-    const mode = cachedSetting(this.network.user_id, 'chat.notice_buffer');
+    const mode = cachedSetting(this.network.user_id, 'chat.notice_buffer', {
+      networkId: this.network.id,
+    });
     if (mode === 'server') return this.serverTarget();
     if (mode === 'auto' && getBufferState(this.network.user_id, this.network.id, peer) !== 'open') {
       return this.serverTarget();

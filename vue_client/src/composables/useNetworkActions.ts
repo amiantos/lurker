@@ -1,7 +1,15 @@
 // Copyright (c) 2026 Brad Root
 // SPDX-License-Identifier: MPL-2.0
 
-import { HashIcon, PlugIcon, PlusIcon, SettingsIcon, UnplugIcon, UserPenIcon } from '@lucide/vue';
+import {
+  HashIcon,
+  PlugIcon,
+  PlusIcon,
+  Settings2Icon,
+  SettingsIcon,
+  UnplugIcon,
+  UserPenIcon,
+} from '@lucide/vue';
 import type { ContextMenuItem } from './useContextMenu.js';
 import { checkboxItem, useContextMenu } from './useContextMenu.js';
 import { useChannelListModal } from './useChannelListModal.js';
@@ -10,7 +18,8 @@ import { useNetworkEditor } from './useNetworkEditor.js';
 import { useNotifyLadder } from './useNotifyLadder.js';
 import { useProfileEditor } from './useProfileEditor.js';
 import { canDisconnect, useNetworksStore, type Network } from '../stores/networks.js';
-import { useBuffersStore } from '../stores/buffers.js';
+import { idFor, useBuffersStore } from '../stores/buffers.js';
+import { useBufferSettingsModal } from './useBufferSettingsModal.js';
 
 // Reports a refused Reconnect or Disconnect, with the server's reason, in the server buffer.
 export function connectionToggleFailed(
@@ -35,6 +44,7 @@ export function useNetworkActions() {
   const networkEditor = useNetworkEditor();
   const notify = useNotifyLadder();
   const profileEditor = useProfileEditor();
+  const bufferSettingsModal = useBufferSettingsModal();
   const networks = useNetworksStore();
 
   // Takes the decision made when the menu opened. Re-reading the state at click time could
@@ -83,6 +93,14 @@ export function useNetworkActions() {
         onClick: () => profileEditor.open(networkId),
       },
       connectionItem(networkId),
+      // Opens on what is set for the whole network (#1768); the server buffer
+      // has its own tab.
+      {
+        label: 'Network Settings…',
+        icon: Settings2Icon,
+        onClick: () =>
+          bufferSettingsModal.open(networkId, idFor(networkId, `:server:${networkId}`), 'network'),
+      },
       { divider: true },
       ...notify.networkItems(networkId),
       { divider: true },

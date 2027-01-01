@@ -12,7 +12,14 @@ import {
 import { SYSTEM_KEY } from '../lib/virtualBuffers.js';
 import { helpLines, resolveVerb } from '../lib/commands/registry.js';
 import { parseNetworkCommand } from '../lib/commands/network.js';
-import { splitSetArgs, coerceSettingValue, formatSettingValue } from '../lib/commands/settings.js';
+import {
+  splitSetArgs,
+  splitScopeFlag,
+  coerceSettingValue,
+  formatSettingValue,
+} from '../lib/commands/settings.js';
+import type { SetWhere } from '../lib/commands/settings.js';
+import { settingHere } from '../lib/scopedSetting.js';
 import { parseRelayCommand } from '../lib/commands/relay.js';
 import { parseCategoryCommand, splitMoveArgs } from '../lib/commands/category.js';
 import { parseDccCommand } from '../lib/commands/dcc.js';
@@ -75,6 +82,7 @@ import type { PendingReply } from '../stores/replies.js';
 import { formatBytes } from '../utils/formatBytes.js';
 import { MAX_REACTION_GRAPHEMES, isValidReactionValue } from '../../../shared/reactions.js';
 import { useSettingsStore } from '../stores/settings.js';
+import type { SettingScopeTarget, SettingSource } from '../stores/settings.js';
 import {
   ACTIVE_STATES,
   useDccStore,
@@ -1868,25 +1876,126 @@ export function useSlashCommands(host: SlashCommandHost) {
     }
   }
 
+  // What `-buffer` / `-network` names from where the command was typed, with the
+  // words the reply uses for it.
+  function scopeTargetHere(
+    where: SetWhere,
+    networkId: number | null,
+    target: string,
+  ): { target: SettingScopeTarget; label: string } | { error: string } {
+    if (where === 'network') {
+      const net = networks.networks.find((n) => n.id === networkId);
+      if (!net) return { error: 'this buffer is on no network' };
+      return { target: { networkId: net.id }, label: `the network ${net.name}` };
+    }
+    const bufferId = idFor(networkId, target);
+    if (bufferId == null) return { error: 'this buffer has no settings of its own yet' };
+    return { target: { bufferId }, label: 'this buffer' };
+  }
+
+  // Keys that can be set for `where`, with what each is here.
+  function listScopedSettings(where: SetWhere, networkId: number | null, target: string): void {
+    const scope = { networkId, bufferId: idFor(networkId, target) };
+    const opts = REGISTRY.filter(
+      (o) => settingExposed(o) && (where === 'network' ? !!o.scope : o.scope === 'buffer'),
+    );
+    localInfo(
+      networkId,
+      target,
+      `settings for one ${where} — /set -${where} <key> <value>, /unset -${where} <key>:`,
+    );
+    const rows = opts.map((o) => [
+      `  ${o.key}`,
+      formatSettingValue(o, settingHere(o.key, scope)),
+      sourceNote(settings.sourceFor(o.key, scope)),
+    ]);
+    for (const line of formatColumns(rows)) localInfo(networkId, target, line);
+  }
+
+  function sourceNote(source: SettingSource): string {
+    if (source === 'buffer') return '(this buffer)';
+    if (source === 'network') return '(this network)';
+    return '';
+  }
+
   function runSet(argLine: string, networkId: number | null, target: string): void {
     const reply = (msg: string) => localInfo(networkId, target, msg);
-    const args = splitSetArgs(argLine);
-    if (args.kind === 'list') return listSettings(networkId, target);
+    const { where, rest } = splitScopeFlag(argLine);
+    const args = splitSetArgs(rest);
+    if (args.kind === 'list') {
+      return where ? listScopedSettings(where, networkId, target) : listSettings(networkId, target);
+    }
     const opt = lookupSetting(args.key);
     if (!opt) return reply(`/set: unknown setting "${args.key}" — /set lists available keys`);
+    const flag = where ? `-${where} ` : '';
     if (args.kind === 'keyonly') {
       // A bare `/set key ` trims down to this branch, so a text key's empty value needs `""`.
       const empty = opt.type === 'string' || opt.type === 'string-list' ? '; "" to empty it' : '';
-      return reply(`usage: /set ${opt.key} <value>  (or /get ${opt.key} to read it${empty})`);
+      return reply(
+        `usage: /set ${flag}${opt.key} <value>  (or /get ${opt.key} to read it${empty})`,
+      );
     }
     const coerced = coerceSettingValue(opt, args.rawValue);
     if (!coerced.ok) return reply(`/set: ${coerced.error}`);
+    const shown = formatSettingValue(opt, coerced.value);
+    const failed = (err: unknown) =>
+      reply(`/set failed: ${err instanceof Error ? err.message : 'unknown error'}`);
+    if (!where) {
+      settings
+        .setValue(opt.key, coerced.value)
+        .then(() => reply(`set ${opt.key} = ${shown}`))
+        .catch(failed);
+      return;
+    }
+    const refused = scopeRefusal(opt, where);
+    if (refused) return reply(`/set: ${refused}`);
+    const here = scopeTargetHere(where, networkId, target);
+    if ('error' in here) return reply(`/set: ${here.error}`);
     settings
-      .setValue(opt.key, coerced.value)
-      .then(() => reply(`set ${opt.key} = ${formatSettingValue(opt, coerced.value)}`))
-      .catch((err: unknown) =>
-        reply(`/set failed: ${err instanceof Error ? err.message : 'unknown error'}`),
-      );
+      .patchScoped(here.target, { [opt.key]: coerced.value })
+      .then(() => reply(`set ${opt.key} = ${shown} for ${here.label}`))
+      .catch(failed);
+  }
+
+  function scopeRefusal(opt: SettingOption, where: SetWhere): string | null {
+    if (!opt.scope) return `${opt.key} has one value everywhere`;
+    if (where === 'buffer' && opt.scope !== 'buffer') {
+      return `${opt.key} can be set for a network, not for one buffer`;
+    }
+    return null;
+  }
+
+  function runUnset(argLine: string, networkId: number | null, target: string): void {
+    const reply = (msg: string) => localInfo(networkId, target, msg);
+    const { where, rest } = splitScopeFlag(argLine);
+    const parts = rest.trim().split(/\s+/).filter(Boolean);
+    if (parts.length !== 1) return reply('usage: /unset [-buffer|-network] <key>');
+    const opt = lookupSetting(parts[0]);
+    if (!opt) return reply(`/unset: unknown setting "${parts[0]}" — /set lists available keys`);
+    const failed = (err: unknown) =>
+      reply(`/unset failed: ${err instanceof Error ? err.message : 'unknown error'}`);
+    if (!where) {
+      settings
+        .reset(opt.key)
+        .then(() =>
+          reply(`${opt.key} = ${formatSettingValue(opt, settings.effective(opt.key))} (default)`),
+        )
+        .catch(failed);
+      return;
+    }
+    const refused = scopeRefusal(opt, where);
+    if (refused) return reply(`/unset: ${refused}`);
+    const here = scopeTargetHere(where, networkId, target);
+    if ('error' in here) return reply(`/unset: ${here.error}`);
+    const scope = { networkId, bufferId: idFor(networkId, target) };
+    settings
+      .patchScoped(here.target, {}, [opt.key])
+      .then(() =>
+        reply(
+          `${opt.key} = ${formatSettingValue(opt, settingHere(opt.key, scope))} here, no longer set for ${here.label}`,
+        ),
+      )
+      .catch(failed);
   }
 
   function runGet(argLine: string, networkId: number | null, target: string): void {
@@ -1896,7 +2005,15 @@ export function useSlashCommands(host: SlashCommandHost) {
     if (parts.length > 1) return reply('usage: /get <key>  (one key at a time)');
     const opt = lookupSetting(parts[0]);
     if (!opt) return reply(`/get: unknown setting "${parts[0]}" — /set lists available keys`);
-    reply(`${opt.key} = ${formatSettingValue(opt, settings.effective(opt.key))}`);
+    // Where the command was typed: a value set for this buffer or its network
+    // is the one in effect here (#1768).
+    const scope = { networkId, bufferId: idFor(networkId, target) };
+    const source = settings.sourceFor(opt.key, scope);
+    const note = sourceNote(source);
+    reply(
+      `${opt.key} = ${formatSettingValue(opt, settings.effectiveFor(opt.key, scope))}${note ? ` ${note}` : ''}`,
+    );
+    if (note) reply(`  everywhere else: ${formatSettingValue(opt, settings.effective(opt.key))}`);
     if (settings.isModified(opt.key)) {
       // baseline, not opt.default: a themed key resets to the theme's value.
       reply(`  default: ${formatSettingValue(opt, settings.baseline(opt.key))}`);
@@ -2917,6 +3034,9 @@ export function useSlashCommands(host: SlashCommandHost) {
         return true;
       case 'set':
         runSet(argLine, networkId, target);
+        return true;
+      case 'unset':
+        runUnset(argLine, networkId, target);
         return true;
       case 'get':
         runGet(argLine, networkId, target);

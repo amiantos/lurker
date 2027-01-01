@@ -58,11 +58,13 @@ const props = withDefaults(
     segments: RenderSegment[];
     selfColor?: string | null;
     networkId?: number | null;
+    /** With networkId, where the preview settings are read (#1768). */
+    bufferId?: number | null;
     interactiveNicks?: boolean;
     /** Passed through to RenderSegments: `> …` lines as block quotes. */
     blockquotes?: boolean;
   }>(),
-  { selfColor: null, networkId: null, interactiveNicks: false, blockquotes: false },
+  { selfColor: null, networkId: null, bufferId: null, interactiveNicks: false, blockquotes: false },
 );
 
 defineEmits<{
@@ -75,11 +77,16 @@ const config = useConfigStore();
 
 // ANDed with the instance feature flag: a stored `true` must not render on an instance where
 // the preview routes are not mounted.
-const toggles = computed(() => ({
-  inlineMedia: config.linkPreviews && settings.effective('chat.inline_media.enabled') === true,
-  linkPreviews: config.linkPreviews && settings.effective('chat.link_previews.enabled') === true,
-  hideInlineUrls: settings.effective('chat.inline_media.hide_urls') === true,
-}));
+const toggles = computed(() => {
+  const scope = { networkId: props.networkId, bufferId: props.bufferId };
+  return {
+    inlineMedia:
+      config.linkPreviews && settings.effectiveFor('chat.inline_media.enabled', scope) === true,
+    linkPreviews:
+      config.linkPreviews && settings.effectiveFor('chat.link_previews.enabled', scope) === true,
+    hideInlineUrls: settings.effectiveFor('chat.inline_media.hide_urls', scope) === true,
+  };
+});
 
 const urls = computed(() => previewableUrls(props.text, toggles.value));
 

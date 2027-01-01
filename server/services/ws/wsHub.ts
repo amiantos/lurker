@@ -19,6 +19,7 @@ import type { IrcConnection } from '../irc/ircConnection.js';
 import fishManager from '../fish/manager.js';
 import { fishCommand, fishCommandArgs } from '../fish/commands.js';
 import settingsService, { forgetCachedSettings } from '../settingsService.js';
+import { getScopedSettings } from '../../db/scopedSettings.js';
 import themesService from '../themesService.js';
 import avatarSetsService from '../avatarSetsService.js';
 import highlightRulesService from '../rules/highlightRulesService.js';
@@ -2375,6 +2376,17 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
     if (touchedAway) rescheduleAutoAway(userId);
   });
 
+  // Its own kind (#1768): a client that predates it would apply a scoped
+  // `settings` frame to every buffer.
+  settingsService.on('scoped-event', ({ userId, networkId, bufferId, changes, resets }) => {
+    fanOut(userId, {
+      kind: 'scoped-settings',
+      ...(bufferId != null ? { bufferId } : { networkId }),
+      changes: changes || {},
+      ...(Array.isArray(resets) && resets.length ? { resets } : {}),
+    });
+  });
+
   highlightRulesService.on('change', ({ userId }) => {
     fanOut(userId, { kind: 'highlight-rules-changed' });
   });
@@ -2668,6 +2680,8 @@ export function attachWsHub(httpServer: HttpServer, sessionSecret: string) {
       // Stored setting overrides, restated on every connect: a disconnected
       // client missed the `settings` frames (#1464).
       settings: getUserSettings(userId),
+      // What is set for one network or one buffer (#1768), restated likewise.
+      scopedSettings: getScopedSettings(userId),
       // Sent with `settings`: a theme pointer there would otherwise render as the
       // built-in theme until fetched.
       themes: themesService.list(userId),

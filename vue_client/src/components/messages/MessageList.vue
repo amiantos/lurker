@@ -287,6 +287,7 @@
               :segments="textSegments(row.m)"
               :self-color="selfColor"
               :network-id="buffer?.networkId ?? null"
+              :buffer-id="buffer?.id ?? null"
               interactive-nicks
               :blockquotes="row.m?.type === 'message'"
               @nick-click="onMentionMenu"
@@ -480,7 +481,7 @@ import {
   useBuffersStore,
   type BufferMember,
 } from '../../stores/buffers.js';
-import { useSettingsStore } from '../../stores/settings.js';
+import { scopeOf, useSettingsStore } from '../../stores/settings.js';
 import { useIgnoresStore } from '../../stores/ignores.js';
 import { useReplyQuote } from '../../composables/useReplyQuote.js';
 import { useRedactionsStore } from '../../stores/redactions.js';
@@ -2020,7 +2021,7 @@ function requestMoreHistory() {
     target: buf.target,
     before,
     limit: 100,
-    countBy: historyCountBy(),
+    countBy: historyCountBy(scopeOf(buf)),
   });
   // No socket, no reply to clear the flag.
   if (!sent) buffers.setLoadingHistory(buf.networkId, buf.target, false);
@@ -2043,7 +2044,7 @@ function requestNewerHistory() {
     target: buf.target,
     afterId,
     limit: 100,
-    countBy: historyCountBy(),
+    countBy: historyCountBy(scopeOf(buf)),
   });
   if (!sent) buffers.setLoadingHistory(buf.networkId, buf.target, false);
 }
@@ -2374,7 +2375,7 @@ onBeforeUnmount(dropReaderPlace);
 
 watch(previewRevision, () => void repinAfterPreviewGrowth());
 
-const { previewBody } = usePreviewBody();
+const { previewBody } = usePreviewBody(() => scopeOf(buffer.value));
 
 watch(
   [

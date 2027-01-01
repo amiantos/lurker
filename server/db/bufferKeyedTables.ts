@@ -96,6 +96,12 @@ export const BUFFER_SCOPED_TABLES: readonly BufferScopedTable[] = [
     note: "notify_always; the dead 'muted' column died in the v18 rebuild",
   },
   {
+    table: 'buffer_settings',
+    status: 'buffer_id',
+    scope: ['user_id'],
+    note: 'a setting set for one buffer (#1768); born id-keyed',
+  },
+  {
     table: 'user_drafts',
     status: 'buffer_id',
     scope: ['user_id'],
