@@ -2410,20 +2410,27 @@ export function useSlashCommands(host: SlashCommandHost) {
       reply(parsed.error);
       return true;
     }
-    if (parsed.op === 'reset') {
-      nickMetadata.reset(networkId, target, 'display-name');
-      reply(`${target} is shown under its real name.`);
-    } else {
-      nickMetadata.set(networkId, target, 'display-name', parsed.value);
-      // A person's name is a display name, which a setting can turn off.
-      const off =
-        !isChannelTarget(target) && settings.effective('look.nick.display_names') === false;
-      reply(
-        off
-          ? `${target} is named ${parsed.value}, shown once look.nick.display_names is on.`
-          : `${target} is now shown as ${parsed.value}. /name alone goes back.`,
-      );
+    // The store changes on the server's echo; only a frame that went out is
+    // reported.
+    const sent =
+      parsed.op === 'reset'
+        ? nickMetadata.reset(networkId, target, 'display-name')
+        : nickMetadata.set(networkId, target, 'display-name', parsed.value);
+    if (!sent) {
+      reply('/name: not connected to the server, nothing changed.');
+      return false;
     }
+    if (parsed.op === 'reset') {
+      reply(`${target} is shown under its real name.`);
+      return true;
+    }
+    // A person's name is a display name, which a setting can turn off.
+    const off = !isChannelTarget(target) && settings.effective('look.nick.display_names') === false;
+    reply(
+      off
+        ? `${target} is named ${parsed.value}, shown once look.nick.display_names is on.`
+        : `${target} is now shown as ${parsed.value}. /name alone goes back.`,
+    );
     return true;
   }
 

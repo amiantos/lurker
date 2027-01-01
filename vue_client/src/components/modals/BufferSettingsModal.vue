@@ -20,12 +20,13 @@
           <div class="name-field">
             <input
               id="buffer-settings-name"
-              v-model="nameDraft"
+              :value="nameDraft"
               type="text"
               :maxlength="nameMax"
               :placeholder="named.target"
               autocomplete="off"
-              @keydown.enter.prevent="saveName"
+              @input="onNameInput"
+              @keydown.enter="onNameEnter"
               @blur="saveName"
             />
             <button v-if="ownName" type="button" class="btn-secondary" @click="resetName">
@@ -87,6 +88,7 @@ import { useNetworksStore } from '../../stores/networks.js';
 import { useSettingsStore } from '../../stores/settings.js';
 import { useNickMetadataStore } from '../../stores/nickMetadata.js';
 import { nameRefusal } from '../../lib/commands/bufferName.js';
+import { imeSafeValue, isImeKey } from '../../composables/useImeSafeInput.js';
 import { isChannelTarget } from '../../../../shared/channels.js';
 import { METADATA_VALUE_MAX_CHARS } from '../../../../shared/metadataKeys.js';
 import type { SettingScope, SettingScopeTarget } from '../../stores/settings.js';
@@ -251,26 +253,55 @@ const ownName = computed(() =>
 );
 const nameDraft = ref(ownName.value);
 const nameError = ref('');
-// The store changes only on the server's echo, which may come from elsewhere.
+// Typed since the field last matched the store. The store changes only on the
+// server's echo, which may come from elsewhere: it fills a field left alone
+// and never one being typed in.
+const nameDirty = ref(false);
 watch(ownName, (v) => {
+  if (nameDirty.value) return;
   nameDraft.value = v;
   nameError.value = '';
 });
 
+// Not v-model, which holds a composition's text back until it ends.
+function onNameInput(e: Event): void {
+  nameDraft.value = imeSafeValue(e);
+  nameDirty.value = true;
+}
+// The Enter that confirms a composition is not a save.
+function onNameEnter(e: KeyboardEvent): void {
+  if (isImeKey(e)) return;
+  e.preventDefault();
+  saveName();
+}
+
+const NOT_SENT = 'Not connected to the server. Nothing saved.';
+
 function saveName(): void {
-  if (!named.value) return;
+  if (!named.value || !nameDirty.value) return;
   const value = nameDraft.value.trim();
-  if (value === ownName.value) return;
   if (!value) return resetName();
+  if (value === ownName.value) {
+    nameDirty.value = false;
+    return;
+  }
   const refused = nameRefusal(value);
-  nameError.value = refused ? `${refused[0]!.toUpperCase()}${refused.slice(1)}.` : '';
-  if (!refused) nickMetadata.set(named.value.networkId, named.value.target, 'display-name', value);
+  if (refused) {
+    nameError.value = `${refused[0]!.toUpperCase()}${refused.slice(1)}.`;
+    return;
+  }
+  const sent = nickMetadata.set(named.value.networkId, named.value.target, 'display-name', value);
+  nameError.value = sent ? '' : NOT_SENT;
+  if (sent) nameDirty.value = false;
 }
 function resetName(): void {
   if (!named.value) return;
-  nameError.value = '';
+  const sent =
+    !ownName.value || nickMetadata.reset(named.value.networkId, named.value.target, 'display-name');
+  nameError.value = sent ? '' : NOT_SENT;
+  if (!sent) return;
+  nameDirty.value = false;
   nameDraft.value = '';
-  if (ownName.value) nickMetadata.reset(named.value.networkId, named.value.target, 'display-name');
 }
 </script>
 

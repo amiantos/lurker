@@ -642,7 +642,10 @@ always a string. Show it in place of the channel's name wherever a buffer is
 listed, keep sorting and lookups on the real name, and keep the real name
 within reach (a tooltip, a second line). It is set and cleared with the same
 `set-nick-metadata` (`value` a string, or `reset: true`); `null` and the other
-keys are refused for a channel. An older client ignores the row.
+keys are refused for a channel. An older client ignores the row. Unlike a
+person's row it **follows the channel**: on `buffer-renamed` with a channel
+`from` and `to`, move the row from `from` to `to` (a row already under `to`
+stays, and `from`'s is dropped), as the server has. No frame restates it.
 
 ⚠ **A relayed author gets none of it.** A line a relay bot carried in (the one
 you show under the remote person's name) belongs to someone on another

@@ -20,6 +20,7 @@ import { useBufferNumbersStore } from '../stores/bufferNumbers.js';
 import { useNicklistCollapseStore } from '../stores/nicklistCollapse.js';
 import { useChannelNotifyStore } from '../stores/channelNotify.js';
 import { useSettingsStore } from '../stores/settings.js';
+import { useNickMetadataStore } from '../stores/nickMetadata.js';
 
 /** A store of this client's own state, keyed by the buffer's key
  *  (`Buffer.key`). A rename does not change it, so only the buffer's end
@@ -101,6 +102,8 @@ export function applyBufferRenamed(payload: {
 }): void {
   const { networkId, to, bufferId, merged, mergedFromBufferId } = payload;
   if (typeof bufferId !== 'number' || networkId == null) return;
+  // Keyed by name, not by buffer: it moves whether or not the buffer is held.
+  if (payload.from) useNickMetadataStore().renameChannel(networkId, payload.from, to);
   const buffers = useBuffersStore();
   const networks = useNetworksStore();
   let follow = false;

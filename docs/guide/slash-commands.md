@@ -90,8 +90,9 @@ a reason, a message. Escape puts it away until you start another command.
   to whatever they set. Works on any network.
 - `/name <name>` — show the channel or person you are in under a name of your
   own, seen only by you: `/name Side room`. `/name` alone goes back. The buffer
-  list keeps the real name in the tooltip, and the quick switcher finds
-  either. Also in the buffer's menu, under Buffer Settings.
+  list keeps the real name in the tooltip, and the quick switcher finds a
+  channel by either. A channel's name follows it through a rename or a
+  `/merge`. Also in the buffer's menu, under Buffer Settings.
 - `/avatars` — list the tile sets behind generated avatars; `/avatars use <set>`
   picks one, `/avatars delete <set>` removes an upload. The sets live in
   Settings › Appearance › Avatars.

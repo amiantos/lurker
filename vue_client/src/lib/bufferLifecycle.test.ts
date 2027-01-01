@@ -25,6 +25,7 @@ import { useFavoritesStore } from '../stores/favorites.js';
 import { useNicklistCollapseStore } from '../stores/nicklistCollapse.js';
 import { useChannelNotifyStore } from '../stores/channelNotify.js';
 import { useSettingsStore } from '../stores/settings.js';
+import { useNickMetadataStore } from '../stores/nickMetadata.js';
 
 const NET = 7;
 const TARGET = '#lifecycle';
@@ -206,6 +207,8 @@ describe('applyBufferRenamed: a merge', () => {
     useDraftStore().drafts['99'] = 'stale draft';
     usePinsStore().byNetwork[NET] = [42, 99];
     useNicklistCollapseStore().byId[99] = false;
+    // #1698: the channel had a name of the user's own under its old name.
+    useNickMetadataStore().applyUpdate(NET, TARGET, { 'display-name': 'Side room' });
     // #1768: the survivor has one setting of its own, the absorbed buffer two.
     useSettingsStore().scoped = {
       networks: {},
@@ -240,6 +243,10 @@ describe('applyBufferRenamed: a merge', () => {
     expect(useNicklistCollapseStore().byId).toEqual({ 42: true });
     expect(useChannelNotifyStore().byId).toEqual({
       42: { bufferId: 42, networkId: NET, target: '#stale' },
+    });
+    expect(useNickMetadataStore().valuesFor(NET, TARGET)).toBeNull();
+    expect(useNickMetadataStore().valuesFor(NET, '#stale')).toEqual({
+      'display-name': 'Side room',
     });
     expect(useSettingsStore().scoped.buffers).toEqual({
       42: { 'chat.events': 'none', 'chat.link_previews.enabled': true },

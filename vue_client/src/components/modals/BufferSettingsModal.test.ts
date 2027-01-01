@@ -140,8 +140,8 @@ describe('BufferSettingsModal', () => {
     function spy() {
       const store = useNickMetadataStore();
       return {
-        set: vi.spyOn(store, 'set').mockImplementation(() => {}),
-        reset: vi.spyOn(store, 'reset').mockImplementation(() => {}),
+        set: vi.spyOn(store, 'set').mockImplementation(() => true),
+        reset: vi.spyOn(store, 'reset').mockImplementation(() => true),
       };
     }
 
@@ -173,6 +173,36 @@ describe('BufferSettingsModal', () => {
       await w.find('.name-field button').trigger('click');
       expect(reset.mock.calls).toEqual([asked, asked]);
       expect(set).not.toHaveBeenCalled();
+    });
+
+    // The Enter that confirms an IME candidate is not a save, and an echo
+    // never replaces what is being typed.
+    it('leaves a composition and a half-typed name alone', async () => {
+      seed();
+      const { set } = spy();
+      const w = open();
+      await input(w).setValue('Side');
+      await input(w).trigger('keydown', { key: 'Enter', isComposing: true });
+      await input(w).trigger('keydown', { key: 'Enter', keyCode: 229 });
+      expect(set).not.toHaveBeenCalled();
+      useNickMetadataStore().applyUpdate(NET, '#lurker', { 'display-name': 'Elsewhere' });
+      await flushPromises();
+      expect((input(w).element as HTMLInputElement).value).toBe('Side');
+    });
+
+    it('says so when the save could not go out, and keeps the text', async () => {
+      seed();
+      const { set } = spy();
+      set.mockImplementation(() => false);
+      const w = open();
+      await input(w).setValue('Side room');
+      await input(w).trigger('blur');
+      expect(w.find('.row .error').text()).toBe('Not connected to the server. Nothing saved.');
+      expect((input(w).element as HTMLInputElement).value).toBe('Side room');
+      set.mockImplementation(() => true);
+      await input(w).trigger('blur');
+      expect(set).toHaveBeenCalledTimes(2);
+      expect(w.find('.row .error').exists()).toBe(false);
     });
 
     it('says why a name is refused, and sends nothing', async () => {

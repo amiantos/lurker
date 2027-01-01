@@ -532,7 +532,7 @@ export const COMMANDS = [
       form([text('name')], 'the name to show, seen only by you'),
       form([], 'go back to the real name'),
     ],
-    notes: ['the real name stays in the tooltip, and the quick switcher finds either'],
+    notes: ['the real name stays in the tooltip; the quick switcher finds a channel by either'],
   }),
   cmd(['number'], 'App', 'give this buffer a number, to jump to it with /go', {
     networkAgnostic: true,
