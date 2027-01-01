@@ -57,7 +57,7 @@ Settings whose registry entry names a feature (`requiresFeature`) must be
 **hidden**, not merely disabled, when that flag is false: there is no server
 behind them, and the endpoints aren't mounted, so a toggle would do nothing.
 `linkPreviews` gates `chat.inline_media.enabled`, `chat.link_previews.enabled`,
-and the `/api/link-preview/*` endpoints. `dcc` says the instance runs DCC at all;
+`chat.link_previews.text_only`, and the `/api/link-preview/*` endpoints. `dcc` says the instance runs DCC at all;
 each account also needs an admin's grant, which `GET /api/dcc/config` reports.
 `markup` (2.9.0) is not an operator's switch: it says the server reads `markup`
 on a send (§ Sending), which an older one ignores.

@@ -96,7 +96,11 @@ describe('optionVisible', () => {
   it('hides a requiresFeature setting unless the instance advertises the feature', () => {
     // A flagged-off feature has no routes mounted, so the toggle would be inert.
     // An absent flag object reads as off.
-    for (const key of ['chat.inline_media.enabled', 'chat.link_previews.enabled']) {
+    for (const key of [
+      'chat.inline_media.enabled',
+      'chat.link_previews.enabled',
+      'chat.link_previews.text_only',
+    ]) {
       expect(optionVisible(opt(key), { isNode: false })).toBe(false);
       expect(optionVisible(opt(key), { isNode: false, features: {} })).toBe(false);
       expect(optionVisible(opt(key), { isNode: false, features: { linkPreviews: false } })).toBe(

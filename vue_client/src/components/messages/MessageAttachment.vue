@@ -104,7 +104,11 @@
   <div
     v-else
     class="card"
-    :class="{ 'card-video': isVideo, 'card-column': isVideo || cardShape === 'hero' }"
+    :class="{
+      'card-video': hasPlayer,
+      'card-column': hasPlayer || cardShape === 'hero',
+      'card-text-only': textOnly,
+    }"
   >
     <!-- Not gated on `preview.title`, which can be absent; `heading` is never empty. -->
     <div class="card-text">
@@ -121,8 +125,8 @@
       <div v-if="preview.description" class="card-desc">{{ preview.description }}</div>
     </div>
 
-    <!-- Gated on isVideo alone: a video with no thumbnail keeps the box the play control lives in. -->
-    <div v-if="isVideo" class="card-media">
+    <!-- Not gated on a thumbnail: a video with none keeps the box the play control lives in. -->
+    <div v-if="hasPlayer" class="card-media">
       <!-- The iframe does not exist until clicked, so nothing is requested from the video host on
            render. -->
       <!-- `origin`, not `no-referrer`: YouTube validates the embedding page from `Referer` and
@@ -206,6 +210,24 @@ const embedEl = useTemplateRef<HTMLIFrameElement>('embedEl');
 const isVideo = computed(() => props.preview.kind === 'video-embed' && !!props.preview.embedUrl);
 
 /**
+ * `chat.link_previews.text_only` (#1706): title and one line of description, nothing else. A video
+ * loses its player with its picture; the title still links to it.
+ */
+const textOnly = computed(() => settings.effective('chat.link_previews.text_only') === true);
+const hasPlayer = computed(() => isVideo.value && !textOnly.value);
+// `sync`: the list has to measure its anchor row before any card re-renders at its new height.
+watch(
+  textOnly,
+  () => {
+    previewLayoutChanging();
+    // The player is gone with the picture. Left set, turning the setting off would rebuild the
+    // iframe and start the video with no click.
+    playing.value = false;
+  },
+  { flush: 'sync' },
+);
+
+/**
  * Never empty: a card is ok on a title or an image, so the title can be absent.
  * `hostname`, not `host`: the server's own fallback is `url.hostname`, without the port.
  */
@@ -276,7 +298,7 @@ const mediaTypeLabel = computed(() => {
 const SQUARE_MAX_RATIO = 1.3;
 
 const cardShape = computed<'hero' | 'square' | 'none'>(() => {
-  if (!props.preview.thumb || thumbFailed.value) return 'none';
+  if (textOnly.value || !props.preview.thumb || thumbFailed.value) return 'none';
   const w = props.preview.thumbWidth;
   const h = props.preview.thumbHeight;
   if (w && h && w / h < SQUARE_MAX_RATIO) return 'square';
@@ -526,6 +548,21 @@ function onMediaTitleClick(e: MouseEvent): void {
   line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow: hidden;
+}
+/* Text-only cards (`chat.link_previews.text_only`): the title in full, since it is what the card
+   is for, and one line of description. The server's MAX_TITLE bounds the title's height. */
+.card-text-only {
+  padding: var(--space-4) var(--space-6);
+}
+.card-text-only .card-text {
+  gap: 0;
+}
+.card-text-only .card-title {
+  display: block;
+}
+.card-text-only .card-desc {
+  -webkit-line-clamp: 1;
+  line-clamp: 1;
 }
 
 /* A constant ratio (the og:image convention), never derived from `thumbWidth`/`thumbHeight`:
