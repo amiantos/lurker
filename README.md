@@ -64,6 +64,106 @@ Then open <http://localhost:8015> and create your admin account.
 
 [^1]: You can [run it without Docker](https://github.com/amiantos/lurker/blob/main/docs/MIGRATION_ENGINE.md#running-without-docker-running-without-docker), if you must.
 
+## Nix and NixOS
+
+The flake supports Linux on x86-64 and ARM64, and macOS on Apple silicon.
+With flakes enabled, run this command to try Lurker locally.
+
+```bash
+HOST=127.0.0.1 DATABASE_PATH="$(mktemp -d)/lurker.db" nix run github:amiantos/lurker
+```
+
+From a checkout, omit `github:amiantos/lurker`.
+Open <http://127.0.0.1:8010> to create your admin account.
+Press Ctrl+C to stop Lurker.
+Each run stores its data in a new temporary directory.
+
+To build from a checkout, run `nix build` for Lurker or `nix build '.#lurker-engine'` for the engine.
+`nix flake check -L` runs the package and formatting checks, plus a NixOS VM test on Linux that needs KVM.
+
+### Run Lurker on NixOS
+
+This example `flake.nix` imports the Lurker module alongside your existing `configuration.nix`.
+Replace `my-host` and `x86_64-linux` with your host name and system.
+If you already have a flake, keep your current Nixpkgs input and add `lurker` to the inputs, the arguments to `outputs` and your host's modules as shown.
+
+```nix
+{
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
+  inputs.lurker.url = "github:amiantos/lurker";
+  inputs.lurker.inputs.nixpkgs.follows = "nixpkgs";
+
+  outputs = { nixpkgs, lurker, ... }: {
+    nixosConfigurations.my-host = nixpkgs.lib.nixosSystem {
+      system = "x86_64-linux";
+      modules = [
+        ./configuration.nix
+        lurker.nixosModules.default
+      ];
+    };
+  };
+}
+```
+
+Add this setting inside the outer braces of `configuration.nix`.
+
+```nix
+services.lurker.enable = true;
+```
+
+From the directory containing `flake.nix`, run `sudo nixos-rebuild switch --flake '.#my-host'` to apply your settings.
+The web app listens on `127.0.0.1:8010` by default.
+Open <http://localhost:8010> on the host to create the admin account.
+Lurker stores its data in `/var/lib/lurker`.
+Behind a reverse proxy, set `services.lurker.publicUrl` to the external HTTPS URL and enable `services.lurker.trustProxy` only if you trust the proxy.
+
+### Pin the IRC engine independently
+
+The optional `lurker-engine` service holds your IRC connections while the app restarts.
+To keep the engine package fixed when you update the app or the host, add a second input to `flake.nix`.
+Replace `COMMIT_OR_TAG` with the full commit hash or tag name of the Lurker version you want to use for the engine.
+
+```nix
+inputs.engineSource.url = "github:amiantos/lurker/COMMIT_OR_TAG";
+```
+
+Add `engineSource` to the arguments of `outputs` and put this module alongside `lurker.nixosModules.default` in the host's `modules` list.
+
+```nix
+({ pkgs, ... }: {
+  services.lurker-engine = {
+    enable = true;
+    package = engineSource.packages.${pkgs.stdenv.hostPlatform.system}.lurker-engine;
+  };
+})
+```
+
+Leave `inputs.engineSource.inputs.nixpkgs.follows` unset so the engine uses the Nixpkgs locked at that commit.
+Use a full commit hash to keep the engine pinned across `nix flake update` even if someone moves the tag.
+The module generates a persistent shared secret and connects Lurker to the engine on `127.0.0.1:8016`.
+Before changing the pinned commit, check [engine protocol compatibility](docs/MIGRATION_ENGINE.md#living-with-it).
+
+### Enable the IRC bouncer with TLS
+
+For clients connecting directly to `irc.example.org`, add this block to `configuration.nix`.
+Use your own DNS name and supply the matching PEM certificate chain and private key as absolute path strings outside the Nix store.
+
+```nix
+services.lurker.bouncer = {
+  enable = true;
+  port = 6697;
+  publicUrl = "ircs://irc.example.org:6697";
+  tlsCertFile = "/etc/lurker/fullchain.pem";
+  tlsKeyFile = "/etc/lurker/privkey.pem";
+  openFirewall = true;
+};
+```
+
+The bouncer listens on all interfaces by default and advertises `publicUrl` to clients.
+This example opens TCP port 6697 in the NixOS firewall.
+Systemd copies the credentials when Lurker starts, so run `sudo systemctl restart lurker.service` after renewal.
+If you enabled the local engine, it keeps its upstream IRC connections during that restart.
+
 ## Next Steps
 
 View [the full self-hosted guide](https://docs.lurker.chat/SELF_HOSTING) for information on enabling identd, media previews, web and native push notifications, and connection decoupling.
