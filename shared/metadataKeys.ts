@@ -106,3 +106,6 @@ export function ownMetadataRefusal(
   if (limits.maxKeys === 0) return "this network doesn't keep metadata for you";
   return null;
 }
+
+/** Characters that print nothing: a display name of only these is no name. */
+export const METADATA_INVISIBLE_RE = /[\u200b-\u200d\u2060\ufeff]/g;

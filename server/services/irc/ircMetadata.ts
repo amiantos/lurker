@@ -18,6 +18,7 @@ import {
   METADATA_TZ_KEY,
   normalizeMetadataColor,
   normalizeTimeZone,
+  METADATA_INVISIBLE_RE,
   METADATA_SUB_KEYS,
   METADATA_VALUE_MAX_CHARS,
   type OwnMetadataWrite,
@@ -43,7 +44,6 @@ export const AVATAR_SIZE = 256;
 export const METADATA_ABSENT_SNAPSHOT_DAYS = 30;
 
 // Zero-width and joiner characters.
-const INVISIBLE_RE = /[\u200b-\u200d\u2060\ufeff]/g;
 
 export interface MetadataLimits {
   maxSubs: number | null;
@@ -149,7 +149,7 @@ export function vetMetadataValue(
   const value = raw.replace(/[\r\n\0]/g, '').trim();
   if (!value || value.length > max) return null;
   // A name of only formatting codes or invisible characters would print nothing.
-  if (key === 'display-name' && !stripFormatting(value).replace(INVISIBLE_RE, '').trim()) {
+  if (key === 'display-name' && !stripFormatting(value).replace(METADATA_INVISIBLE_RE, '').trim()) {
     return null;
   }
   if (key === 'avatar' || key === 'homepage') {

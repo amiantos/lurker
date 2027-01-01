@@ -296,8 +296,8 @@ function saveName(): void {
 }
 function resetName(): void {
   if (!named.value) return;
-  const sent =
-    !ownName.value || nickMetadata.reset(named.value.networkId, named.value.target, 'display-name');
+  // Sent even with no name held: a save may be on its way.
+  const sent = nickMetadata.reset(named.value.networkId, named.value.target, 'display-name');
   nameError.value = sent ? '' : NOT_SENT;
   if (!sent) return;
   nameDirty.value = false;

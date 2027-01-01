@@ -4,7 +4,10 @@
 // `/name`: the name the user sees a channel or a person under (#1698). Kept by
 // Lurker, never sent to the network.
 
-import { METADATA_VALUE_MAX_CHARS } from '../../../../shared/metadataKeys.js';
+import {
+  METADATA_INVISIBLE_RE,
+  METADATA_VALUE_MAX_CHARS,
+} from '../../../../shared/metadataKeys.js';
 import { stripFormatting } from '../../../../shared/textMatch.js';
 
 export type NameCommand = { op: 'set'; value: string } | { op: 'reset' } | { error: string };
@@ -13,7 +16,9 @@ export type NameCommand = { op: 'set'; value: string } | { op: 'reset' } | { err
 export function nameRefusal(value: string): string | null {
   const max = METADATA_VALUE_MAX_CHARS['display-name'];
   if (value.length > max) return `a name is at most ${max} characters`;
-  if (!stripFormatting(value).trim()) return 'that name is only formatting codes';
+  if (!stripFormatting(value).replace(METADATA_INVISIBLE_RE, '').trim()) {
+    return 'that name would print nothing';
+  }
   return null;
 }
 

@@ -19,9 +19,9 @@ describe('/name (#1698)', () => {
     expect(parseNameCommand('x'.repeat(65))).toEqual({
       error: '/name: a name is at most 64 characters',
     });
-    expect(parseNameCommand('\x02\x0f')).toEqual({
-      error: '/name: that name is only formatting codes',
-    });
+    for (const blank of ['\x02\x0f', '\u200b\u2060', '\x02\ufeff']) {
+      expect(parseNameCommand(blank)).toEqual({ error: '/name: that name would print nothing' });
+    }
     expect(parseNameCommand('x'.repeat(64))).toMatchObject({ op: 'set' });
   });
 });

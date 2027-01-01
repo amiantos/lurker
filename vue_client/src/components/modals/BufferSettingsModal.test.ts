@@ -205,6 +205,19 @@ describe('BufferSettingsModal', () => {
       expect(w.find('.row .error').exists()).toBe(false);
     });
 
+    // Cleared before the save's echo is back: the store holds no name yet.
+    it('a name cleared while its save is on the way is still reset', async () => {
+      seed();
+      const { set, reset } = spy();
+      const w = open();
+      await input(w).setValue('Side room');
+      await input(w).trigger('keydown', { key: 'Enter' });
+      await input(w).setValue('');
+      await input(w).trigger('blur');
+      expect(set).toHaveBeenCalledTimes(1);
+      expect(reset.mock.calls).toEqual([[NET, '#lurker', 'display-name']]);
+    });
+
     it('says why a name is refused, and sends nothing', async () => {
       seed();
       const { set, reset } = spy();
@@ -213,7 +226,7 @@ describe('BufferSettingsModal', () => {
       await input(w).trigger('blur');
       expect(set).not.toHaveBeenCalled();
       expect(reset).not.toHaveBeenCalled();
-      expect(w.find('.row .error').text()).toBe('That name is only formatting codes.');
+      expect(w.find('.row .error').text()).toBe('That name would print nothing.');
     });
 
     it('is not offered on the network tab, a server buffer, or a buffer with yourself', async () => {

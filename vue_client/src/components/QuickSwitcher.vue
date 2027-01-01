@@ -32,7 +32,7 @@
         >
           <span class="net">{{ row.networkName }}</span>
           <span class="sep">/</span>
-          <span class="target" :style="row.style">{{ row.label }}</span>
+          <span class="target" :style="row.style" :title="row.alias">{{ row.label }}</span>
           <span
             v-if="row.highlighted > 0"
             class="badge highlight"
