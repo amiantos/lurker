@@ -168,6 +168,33 @@ describe('useBufferActions', () => {
     });
   });
 
+  // Blocks of the menu's tail, split at its dividers.
+  describe('Buffer Settings…', () => {
+    const tail = (target: string) => {
+      const labels = useBufferActions()
+        .buildItems({ networkId: 1, target })
+        .map((i) => ('divider' in i && i.divider ? '|' : i.label));
+      return labels.slice(labels.lastIndexOf('|', labels.indexOf('Buffer Settings…')));
+    };
+
+    it('shares a block with Channel Settings in a channel', () => {
+      networkState('connected');
+      channel('#lurker', true);
+      expect(tail('#lurker')).toEqual([
+        '|',
+        'Channel Settings…',
+        'Buffer Settings…',
+        '|',
+        'Close Channel',
+      ]);
+    });
+
+    it('has a block of its own in a DM', () => {
+      networkState('connected');
+      expect(tail('alice').slice(0, 3)).toEqual(['|', 'Buffer Settings…', '|']);
+    });
+  });
+
   describe('Send File (DCC)…', () => {
     function grant(send: boolean): void {
       useConfigStore().features.dcc = true;

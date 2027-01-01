@@ -188,17 +188,19 @@ export function useBufferActions(): BufferActionsAPI {
       if (!sameNameLoose(networkId, networks.states[networkId]?.nick, peerNick)) {
         items.push(...dccActionItems(networkId, peerNick));
       }
+      items.push({ divider: true });
     }
+    // What is set for this buffer alone, or for its network (#1768). With
+    // Channel Settings in a channel's menu, a block of its own in a DM's.
+    items.push({
+      label: 'Buffer Settings…',
+      icon: Settings2Icon,
+      disabled: buf.id == null,
+      onClick: () => bufferSettingsModal.open(networkId, buf.id),
+    });
     // Closing a channel also PARTs it. Reversible, so no confirmation.
     items.push(
       { divider: true },
-      // What is set for this buffer alone, or for its network (#1768).
-      {
-        label: 'Buffer Settings…',
-        icon: Settings2Icon,
-        disabled: buf.id == null,
-        onClick: () => bufferSettingsModal.open(networkId, buf.id),
-      },
       {
         label: `Close ${kind}`,
         icon: XIcon,
