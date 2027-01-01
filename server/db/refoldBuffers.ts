@@ -8,6 +8,7 @@ import type { Casemapping } from './casemapping.js';
 import { absorbBufferRow } from './renameBuffer.js';
 import { invalidateCasemappingCache } from './buffers.js';
 import { moveRuleScopes, type RuleScopeMoves } from './ruleScopeRename.js';
+import { moveChannelName } from './nickMetadata.js';
 
 // Re-folds one network's buffers when the server's 005 CASEMAPPING differs
 // from the stored one (#707), and is the stored mapping's only writer. Rows
@@ -93,6 +94,7 @@ const work = db.transaction(
           if (absorbed.state === 'open') survivor.state = 'open';
           // Rules match on text, so a mute on the absorbed spelling would
           // stop matching.
+          moveChannelName(userId, networkId, absorbed.target, survivor.target);
           const rulesMoved = moveRuleScopes(
             userId,
             networkId,

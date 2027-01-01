@@ -97,6 +97,9 @@ slot of your nick palette, such as `"3"`), `timezone` (an IANA zone), or
 (`display-name` and `avatar`); `reset: true` goes back to theirs. Works on
 networks without IRCv3 metadata. Writes fan out to open clients.
 
+With a channel as `nick`, `display-name` is the name you see that channel
+under in the buffer list; a channel takes no other key and no `null`.
+
 ### `get_nick_note` _(read)_
 
 Read your free-form note about a nick on a network. Empty string when no

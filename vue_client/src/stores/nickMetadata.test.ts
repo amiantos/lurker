@@ -81,4 +81,31 @@ describe('metadata set on other people (#1449)', () => {
     expect(networks.metadataFor(7, 'carol')).toEqual({ tz: 'Asia/Tokyo' });
     expect(networks.wireMetadataFor(7, 'carol')).toBeNull();
   });
+
+  // #1698: a channel's name follows it; a person's stays with the nick.
+  it('moves a channel’s name to its new name, unless one is held there', () => {
+    const store = useNickMetadataStore();
+    store.applyUpdate(1, '#old', { 'display-name': 'Side room' });
+    store.applyUpdate(1, 'bob', { 'display-name': 'Robert' });
+    store.renameChannel(1, 'bob', 'bobby');
+    store.renameChannel(1, '#OLD', '#new');
+    expect(store.valuesFor(1, '#old')).toBeNull();
+    expect(store.valuesFor(1, '#new')).toEqual({ 'display-name': 'Side room' });
+    expect(store.valuesFor(1, 'bob')).toEqual({ 'display-name': 'Robert' });
+
+    store.applyUpdate(1, '#other', { 'display-name': 'Other' });
+    store.renameChannel(1, '#other', '#new');
+    expect(store.valuesFor(1, '#new')).toEqual({ 'display-name': 'Side room' });
+    expect(store.valuesFor(1, '#other')).toBeNull();
+    // A change of case only is the same row.
+    store.renameChannel(1, '#new', '#New');
+    expect(store.valuesFor(1, '#new')).toEqual({ 'display-name': 'Side room' });
+  });
+
+  it('says whether a save went out', () => {
+    const store = useNickMetadataStore();
+    send.mockReturnValueOnce(false).mockReturnValueOnce(true);
+    expect(store.set(1, '#a', 'display-name', 'x')).toBe(false);
+    expect(store.reset(1, '#a', 'display-name')).toBe(true);
+  });
 });

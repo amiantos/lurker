@@ -19,7 +19,9 @@ registerVerb({
     'Set metadata on somebody else, seen only by the caller (#1449): a display name, a nick ' +
     'colour (a slot of the nick palette, e.g. "3"), a time zone (IANA, e.g. "Europe/Berlin"). ' +
     'On a network with IRCv3 metadata it stands in front of what that person set. A null ' +
-    'value hides theirs (display-name and avatar only); `reset: true` goes back to theirs.',
+    'value hides theirs (display-name and avatar only); `reset: true` goes back to theirs. ' +
+    'With a channel as `nick`, `display-name` is the name the caller sees the channel under ' +
+    '(#1698); a channel takes no other key and no null.',
   scope: 'read-write',
   input: {
     type: 'object',
@@ -39,13 +41,16 @@ registerVerb({
     if (!nick) {
       throw Object.assign(new Error('nick is empty or whitespace'), { code: 'invalid_input' });
     }
-    // Metadata is set on a person; a channel's row would never be read.
-    if (isChannelTarget(nick)) {
-      throw Object.assign(new Error('nick is a channel'), { code: 'invalid_input' });
-    }
     const key = input.key;
     if (!isNickMetadataKey(key)) {
       throw Object.assign(new Error('not a key that can be set on someone'), {
+        code: 'invalid_input',
+      });
+    }
+    // A channel takes a name (#1698) and nothing else. No channel's own name is
+    // shown, so there is none to hide.
+    if (isChannelTarget(nick) && (key !== 'display-name' || input.value === null)) {
+      throw Object.assign(new Error('a channel takes a display-name, or a reset of it'), {
         code: 'invalid_input',
       });
     }

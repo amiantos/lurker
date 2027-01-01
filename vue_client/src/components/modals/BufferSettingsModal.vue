@@ -14,6 +14,27 @@
     <div class="body">
       <p class="muted">{{ intro }}</p>
       <ul class="rows">
+        <li v-if="named" class="row" :class="{ set: !!ownName }">
+          <label class="headline" for="buffer-settings-name">Name</label>
+          <span class="desc">Shown in place of {{ named.target }}, to you only.</span>
+          <div class="name-field">
+            <input
+              id="buffer-settings-name"
+              :value="nameDraft"
+              type="text"
+              :maxlength="nameMax"
+              :placeholder="named.target"
+              autocomplete="off"
+              @input="onNameInput"
+              @keydown.enter="onNameEnter"
+              @blur="saveName"
+            />
+            <button v-if="ownName" type="button" class="btn-secondary" @click="resetName">
+              Reset
+            </button>
+          </div>
+          <span v-if="nameError" class="error">{{ nameError }}</span>
+        </li>
         <template v-for="row in rows" :key="row.opt.key">
           <SettingsRow
             v-if="row.set && !row.pick"
@@ -57,7 +78,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import AppModal from '../AppModal.vue';
 import TabStrip from '../TabStrip.vue';
 import SettingsRow from '../SettingsRow.vue';
@@ -65,6 +86,11 @@ import { useBuffersStore, keyOfId } from '../../stores/buffers.js';
 import { useConfigStore } from '../../stores/config.js';
 import { useNetworksStore } from '../../stores/networks.js';
 import { useSettingsStore } from '../../stores/settings.js';
+import { useNickMetadataStore } from '../../stores/nickMetadata.js';
+import { nameRefusal } from '../../lib/commands/bufferName.js';
+import { imeSafeValue, isImeKey } from '../../composables/useImeSafeInput.js';
+import { isChannelTarget } from '../../../../shared/channels.js';
+import { METADATA_VALUE_MAX_CHARS } from '../../../../shared/metadataKeys.js';
 import type { SettingScope, SettingScopeTarget } from '../../stores/settings.js';
 import { settingHere } from '../../lib/scopedSetting.js';
 import { REGISTRY, getOption, optionEnabled, optionVisible } from '../../utils/settingsRegistry.js';
@@ -207,6 +233,76 @@ function onPick(opt: SettingOption, raw: string): void {
   if (raw === '') void clear(opt.key);
   else void write(opt.key, opt.type === 'bool' ? raw === 'true' : raw);
 }
+
+// The name this buffer is shown under (#1698): the record `/name` writes. A
+// channel or another person has one; a server buffer, the system buffer and a
+// buffer with yourself do not.
+const nickMetadata = useNickMetadataStore();
+const nameMax = METADATA_VALUE_MAX_CHARS['display-name'];
+const named = computed(() => {
+  const target = buffer.value?.target;
+  const networkId = props.networkId;
+  if (tab.value !== 'buffer' || !target || networkId == null || target.startsWith(':')) return null;
+  if (!isChannelTarget(target) && networks.isOwnNick(networkId, target)) return null;
+  return { networkId, target };
+});
+const ownName = computed(() =>
+  named.value
+    ? (nickMetadata.valuesFor(named.value.networkId, named.value.target)?.['display-name'] ?? '')
+    : '',
+);
+const nameDraft = ref(ownName.value);
+const nameError = ref('');
+// Typed since the field last matched the store. The store changes only on the
+// server's echo, which may come from elsewhere: it fills a field left alone
+// and never one being typed in.
+const nameDirty = ref(false);
+watch(ownName, (v) => {
+  if (nameDirty.value) return;
+  nameDraft.value = v;
+  nameError.value = '';
+});
+
+// Not v-model, which holds a composition's text back until it ends.
+function onNameInput(e: Event): void {
+  nameDraft.value = imeSafeValue(e);
+  nameDirty.value = true;
+}
+// The Enter that confirms a composition is not a save.
+function onNameEnter(e: KeyboardEvent): void {
+  if (isImeKey(e)) return;
+  e.preventDefault();
+  saveName();
+}
+
+const NOT_SENT = 'Not connected to the server. Nothing saved.';
+
+function saveName(): void {
+  if (!named.value || !nameDirty.value) return;
+  const value = nameDraft.value.trim();
+  if (!value) return resetName();
+  if (value === ownName.value) {
+    nameDirty.value = false;
+    return;
+  }
+  const refused = nameRefusal(value);
+  if (refused) {
+    nameError.value = `${refused[0]!.toUpperCase()}${refused.slice(1)}.`;
+    return;
+  }
+  const sent = nickMetadata.set(named.value.networkId, named.value.target, 'display-name', value);
+  nameError.value = sent ? '' : NOT_SENT;
+  if (sent) nameDirty.value = false;
+}
+function resetName(): void {
+  if (!named.value) return;
+  // Sent even with no name held: a save may be on its way.
+  const sent = nickMetadata.reset(named.value.networkId, named.value.target, 'display-name');
+  nameError.value = sent ? '' : NOT_SENT;
+  if (!sent) return;
+  nameDirty.value = false;
+  nameDraft.value = '';
+}
 </script>
 
 <style scoped>
@@ -269,5 +365,14 @@ function onPick(opt: SettingOption, raw: string): void {
 }
 select {
   min-width: min(280px, 100%);
+}
+.name-field {
+  display: flex;
+  gap: var(--space-3);
+  width: min(280px, 100%);
+}
+.name-field input {
+  flex: 1;
+  min-width: 0;
 }
 </style>

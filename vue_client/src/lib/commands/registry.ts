@@ -527,6 +527,13 @@ export const COMMANDS = [
       'quote a name with spaces: /category move #ops "Side Projects"',
     ],
   }),
+  cmd(['name'], 'App', 'show this channel or person under a name of your own', {
+    forms: [
+      form([text('name')], 'the name to show, seen only by you'),
+      form([], 'go back to the real name'),
+    ],
+    notes: ['the real name stays in the tooltip; the quick switcher finds a channel by either'],
+  }),
   cmd(['number'], 'App', 'give this buffer a number, to jump to it with /go', {
     networkAgnostic: true,
     forms: [

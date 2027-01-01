@@ -3,6 +3,7 @@
 
 import db from './index.js';
 import type { NickMetadataValues } from '../../shared/nickMetadata.js';
+import { isChannelTarget } from '../../shared/channels.js';
 
 // Metadata a user set on somebody else (#1449). A NULL value hides the other
 // person's own value. The same nick on two networks may be two people.
@@ -32,6 +33,29 @@ const listForUserStmt = db.prepare(`
   WHERE user_id = ?
   ORDER BY network_id, nick
 `);
+
+const adoptChannelNameStmt = db.prepare(`
+  UPDATE OR IGNORE user_nick_metadata SET nick = @to
+  WHERE user_id = @userId AND network_id = @networkId AND nick = @from COLLATE NOCASE
+`);
+const dropChannelNameStmt = db.prepare(`
+  DELETE FROM user_nick_metadata
+  WHERE user_id = @userId AND network_id = @networkId
+    AND nick = @from COLLATE NOCASE AND nick != @to COLLATE NOCASE
+`);
+
+/**
+ * The name a user gave a channel (#1698) follows the channel to a new name, in
+ * the caller's transaction: a rename, a merge, a re-fold. A name already held
+ * under `to` stays. A person's metadata stays with the nick (#1449), so only
+ * channel to channel moves.
+ */
+export function moveChannelName(userId: number, networkId: number, from: string, to: string): void {
+  if (!isChannelTarget(from) || !isChannelTarget(to)) return;
+  const at = { userId, networkId, from, to };
+  adoptChannelNameStmt.run(at);
+  dropChannelNameStmt.run(at);
+}
 
 interface NickKey {
   userId: number;

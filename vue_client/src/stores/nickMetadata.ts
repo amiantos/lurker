@@ -3,7 +3,7 @@
 
 import { defineStore } from 'pinia';
 import { socketSend } from '../composables/useSocket.js';
-import { dccChatPeer } from '../../../shared/channels.js';
+import { dccChatPeer, isChannelTarget } from '../../../shared/channels.js';
 import type { NickMetadataKey, NickMetadataValues } from '../../../shared/nickMetadata.js';
 
 // Metadata the user set on other people (#1449). Server-authoritative: a save
@@ -45,10 +45,27 @@ export const useNickMetadataStore = defineStore('nickMetadata', {
       if (values && Object.keys(values).length) this.byKey[k] = values;
       else delete this.byKey[k];
     },
+    // A channel's name (#1698) follows it to a new name, as the server moves
+    // the row: a name already held under `to` stays. No frame restates it.
+    renameChannel(networkId: number | string, from: string, to: string) {
+      if (!isChannelTarget(from) || !isChannelTarget(to)) return;
+      const old = key(networkId, from);
+      const next = key(networkId, to);
+      const held = this.byKey[old];
+      if (!held || old === next) return;
+      delete this.byKey[old];
+      if (!this.byKey[next]) this.byKey[next] = held;
+    },
     // A null value hides the one they published (display name or avatar only).
-    set(networkId: number | string, nick: string, metaKey: NickMetadataKey, value: string | null) {
-      if (!networkId || !nick) return;
-      socketSend({
+    // False when nothing went out.
+    set(
+      networkId: number | string,
+      nick: string,
+      metaKey: NickMetadataKey,
+      value: string | null,
+    ): boolean {
+      if (!networkId || !nick) return false;
+      return socketSend({
         type: 'set-nick-metadata',
         networkId,
         nick: dccChatPeer(nick),
@@ -57,9 +74,9 @@ export const useNickMetadataStore = defineStore('nickMetadata', {
       });
     },
     // Reverts to the value they published.
-    reset(networkId: number | string, nick: string, metaKey: NickMetadataKey) {
-      if (!networkId || !nick) return;
-      socketSend({
+    reset(networkId: number | string, nick: string, metaKey: NickMetadataKey): boolean {
+      if (!networkId || !nick) return false;
+      return socketSend({
         type: 'set-nick-metadata',
         networkId,
         nick: dccChatPeer(nick),

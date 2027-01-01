@@ -423,3 +423,65 @@ describe('mergeBuffers: a merge the user asked for (#1007)', () => {
     expect(buffers.getBuffer(userId, networkId, 'kim_')).toBeDefined();
   });
 });
+
+// #1698: the name a user gave a channel is keyed by the channel's name, so it
+// moves where the buffer's name does. A person's metadata stays with the nick.
+describe('a channel’s own name follows the channel', () => {
+  let meta: typeof import('./nickMetadata.js');
+  let merge: typeof import('./renameBuffer.js').mergeBuffers;
+  const name = (nick: string) => meta.getNickMetadata({ userId, networkId, nick });
+  const give = (nick: string, value: string) =>
+    meta.setNickMetadata({ userId, networkId, nick, key: 'display-name', value });
+  const id = (target: string) => buffers.getBuffer(userId, networkId, target)!.id;
+
+  beforeAll(async () => {
+    meta = await import('./nickMetadata.js');
+    ({ mergeBuffers: merge } = await import('./renameBuffer.js'));
+  });
+
+  it('through a rename, a change of case, and a change of spelling', () => {
+    buffers.ensureOpen(userId, networkId, '#named');
+    give('#named', 'Side room');
+    renameBuffer(userId, networkId, '#named', '#Named');
+    expect(name('#named')).toEqual({ 'display-name': 'Side room' });
+    renameBuffer(userId, networkId, '#Named', '&moved');
+    expect(name('#named')).toEqual({});
+    expect(name('&moved')).toEqual({ 'display-name': 'Side room' });
+    // One channel under rfc1459, two names to SQLite's NOCASE.
+    renameBuffer(userId, networkId, '&moved', '#br[a]');
+    renameBuffer(userId, networkId, '#br[a]', '#br{a}');
+    expect(name('#br[a]')).toEqual({});
+    expect(name('#br{a}')).toEqual({ 'display-name': 'Side room' });
+  });
+
+  it('a name already held under the new name stays, and the old one goes', () => {
+    buffers.ensureOpen(userId, networkId, '#from');
+    buffers.ensureOpen(userId, networkId, '#onto');
+    give('#from', 'From');
+    give('#onto', 'Onto');
+    expect(renameBuffer(userId, networkId, '#from', '#onto')).toMatchObject({ merged: true });
+    expect(name('#onto')).toEqual({ 'display-name': 'Onto' });
+    expect(name('#from')).toEqual({});
+  });
+
+  it('through a /merge: the surviving channel keeps its own, else takes the other’s', () => {
+    for (const t of ['#m1', '#m2', '#m3', '#m4']) buffers.ensureOpen(userId, networkId, t);
+    give('#m1', 'One');
+    merge(userId, id('#m1'), id('#m2'));
+    expect(name('#m2')).toEqual({ 'display-name': 'One' });
+    expect(name('#m1')).toEqual({});
+    give('#m3', 'Three');
+    give('#m4', 'Four');
+    merge(userId, id('#m3'), id('#m4'));
+    expect(name('#m4')).toEqual({ 'display-name': 'Four' });
+    expect(name('#m3')).toEqual({});
+  });
+
+  it('a person’s stays with the nick', () => {
+    buffers.ensureOpen(userId, networkId, 'zoe');
+    give('zoe', 'Zoë');
+    renameBuffer(userId, networkId, 'zoe', 'zoe_');
+    expect(name('zoe')).toEqual({ 'display-name': 'Zoë' });
+    expect(name('zoe_')).toEqual({});
+  });
+});

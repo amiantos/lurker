@@ -6,6 +6,7 @@ import { foldTargetFor } from './buffers.js';
 import { requireBufferForUser, resolveBuffer } from './bufferResolve.js';
 import { renumberFavorites } from './favoriteBuffers.js';
 import { moveRuleScopes, NO_RULE_SCOPE_MOVES, type RuleScopeMoves } from './ruleScopeRename.js';
+import { moveChannelName } from './nickMetadata.js';
 import {
   bufferHasMessages,
   leaveDraining,
@@ -229,6 +230,7 @@ const work = db.transaction(
     if (toFolded === src.targetFolded) {
       if (src.target === to) return noop;
       setName.run(to, toFolded, src.id);
+      moveChannelName(userId, networkId, src.target, to);
       return {
         renamed: true,
         bufferId: src.id,
@@ -249,6 +251,7 @@ const work = db.transaction(
     const rulesMoved = moveRuleScopes(userId, networkId, src.target, to, (name) =>
       foldTargetFor(networkId, name),
     );
+    moveChannelName(userId, networkId, src.target, to);
     const dest = resolveBuffer(userId, networkId, to);
     if (!dest) {
       setName.run(to, toFolded, src.id);
@@ -364,6 +367,7 @@ const mergeWork = db.transaction(
     const rulesMoved = moveRuleScopes(userId, networkId, from.target, into.target, (name) =>
       foldTargetFor(networkId, name),
     );
+    moveChannelName(userId, networkId, from.target, into.target);
     if (retentionLines !== undefined) setRetentionStmt.run(userId, into.id, retentionLines);
     const fromClear = clearMarkerStmt.get(userId, from.id) as ClearMarker;
     const intoClear = clearMarkerStmt.get(userId, into.id) as ClearMarker;

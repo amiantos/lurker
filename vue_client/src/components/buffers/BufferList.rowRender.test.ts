@@ -21,6 +21,7 @@ import { useNetworksStore } from '../../stores/networks.js';
 import { useBuffersStore } from '../../stores/buffers.js';
 import { useFavoritesStore } from '../../stores/favorites.js';
 import { usePinsStore } from '../../stores/pins.js';
+import { useNickMetadataStore } from '../../stores/nickMetadata.js';
 import BufferList from './BufferList.vue';
 import { announceBuffersOnTouch, announced } from '../../test-utils/announceBuffers.js';
 
@@ -126,6 +127,22 @@ describe('BufferList: what a change re-renders', () => {
       '#a2',
       '#b2',
     ]);
+  });
+
+  // #1698: a channel under a name of the user's own. Only its row re-renders,
+  // it stays where its real name sorts, and the real name is the tooltip.
+  it('shows a named channel under its name, in place', async () => {
+    const meta = useNickMetadataStore();
+    meta.applyUpdate(1, '#A2', { 'display-name': 'Zed\x02 room' });
+    expect(await settle()).toEqual(['#a2']);
+    const labels = () => wrapper!.findAll('.channels li .label').map((l) => l.text());
+    expect(labels()).toEqual(['friend', '#a5', '#a4', '#a3', '#a1', 'Zed room', '#b2']);
+    const row = wrapper!.findAll('.channels li').find((li) => li.text().includes('Zed room'))!;
+    expect(row.html()).toContain('title="#a2"');
+
+    meta.applyUpdate(1, '#a2', null);
+    await settle();
+    expect(labels()).toContain('#a2');
   });
 
   it('re-renders one row for a line in its buffer, wherever the row is', async () => {

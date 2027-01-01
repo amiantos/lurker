@@ -413,6 +413,7 @@ import { useIgnoresStore } from '../../stores/ignores.js';
 import { useSettingsStore } from '../../stores/settings.js';
 import { useAuthStore } from '../../stores/auth.js';
 import { useNetworkActions } from '../../composables/useNetworkActions.js';
+import { bufferLabelIn } from '../../composables/useDisplayNames.js';
 import { useNetworkEditor } from '../../composables/useNetworkEditor.js';
 import { useJoinChannelModal } from '../../composables/useJoinChannelModal.js';
 import { unreadLabel } from '../../utils/unreadLabel.js';
@@ -733,15 +734,20 @@ interface FavoriteRow {
   buf: Buffer;
 }
 
+// One fold for every network: this asks whether two rows read alike, not
+// whether two names are one buffer. By the printed name (#1698), so naming
+// one of two #ops apart drops the hint, and naming two alike raises it.
+function shownName(row: FavoriteRow): string {
+  return bufferLabelIn(networks, settings, row.networkId, row.buf.target).toLowerCase();
+}
+
 // Section rows are cross-network, so two can share a name. The network hint
 // renders only for those.
 const duplicateFavoriteNames = computed(() => {
   const counts = new Map<string, number>();
   const categoryRows = categoryViews.flatMap((c) => c.rows);
   for (const r of [...friendRows, ...favoriteChannelRows, ...categoryRows]) {
-    // One fold for every network: this asks whether two rows read alike, not
-    // whether two names are one buffer.
-    const k = r.buf.target.toLowerCase();
+    const k = shownName(r);
     counts.set(k, (counts.get(k) || 0) + 1);
   }
   return new Set([...counts].filter(([, n]) => n > 1).map(([k]) => k));
@@ -767,7 +773,7 @@ const networkAbbrevs = computed(() => {
 
 // Empty when no other section row shares the name.
 function sectionHint(row: FavoriteRow): string {
-  if (!duplicateFavoriteNames.value.has(row.buf.target.toLowerCase())) return '';
+  if (!duplicateFavoriteNames.value.has(shownName(row))) return '';
   return networkAbbrevs.value.get(row.networkId) || row.networkName;
 }
 const friendRows = reactive<FavoriteRow[]>([]);

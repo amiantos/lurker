@@ -21,6 +21,7 @@ import { useCategoriesStore, type Category } from '../../stores/categories.js';
 import { useNetworksStore } from '../../stores/networks.js';
 import { useBuffersStore } from '../../stores/buffers.js';
 import { useFavoritesStore } from '../../stores/favorites.js';
+import { useNickMetadataStore } from '../../stores/nickMetadata.js';
 import { useContextMenu } from '../../composables/useContextMenu.js';
 import { useKeyboardShortcuts } from '../../composables/useKeyboardShortcuts.js';
 import { socketSend } from '../../composables/useSocket.js';
@@ -169,6 +170,19 @@ describe('BufferList custom categories', () => {
       'alpha: #dev',
       'beta:',
     ]);
+  });
+
+  // #1698: the hint follows what the rows print, not their targets.
+  it('drops the network once one of the two is named apart, and adds it for two named alike', async () => {
+    useFavoritesStore().apply([entry(2, '#ops')]);
+    const meta = useNickMetadataStore();
+    meta.applyUpdate(2, '#ops', { 'display-name': 'Pager' });
+    await nextTick();
+    expect(rows().slice(1, 3)).toEqual(['FAVORITES: Pager', 'Work: #ops alice #meta']);
+
+    meta.applyUpdate(1, '#ops', { 'display-name': 'pager' });
+    await nextTick();
+    expect(rows().slice(1, 3)).toEqual(['FAVORITES: Pagerb', 'Work: pagera alice #meta']);
   });
 
   it('folds from its header, and folded lists only what a folded network would', async () => {
