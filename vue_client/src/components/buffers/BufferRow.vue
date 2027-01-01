@@ -53,11 +53,7 @@ import { useDraftStore } from '../../stores/drafts.js';
 import { useIgnoresStore } from '../../stores/ignores.js';
 import { useSettingsStore } from '../../stores/settings.js';
 import { useBufferActions } from '../../composables/useBufferActions.js';
-import {
-  channelNameIn,
-  displayNamesEnabled,
-  plainDisplayNameIn,
-} from '../../composables/useDisplayNames.js';
+import { bufferLabelIn } from '../../composables/useDisplayNames.js';
 import { unreadLabel } from '../../utils/unreadLabel.js';
 import {
   isPeerOffline as derivePeerOffline,
@@ -119,10 +115,7 @@ const row = computed(() => {
   // A DM shows the peer's display name when one is set (#607), a channel the
   // user's name for it (#1698); key and sort stay on the target, and the
   // tooltip keeps the real name.
-  const label =
-    (isDm && buf.networkId != null
-      ? plainDisplayNameIn(networks, displayNamesEnabled(settings), buf.networkId, buf.target)
-      : channelNameIn(buf.networkId, buf.target)) ?? buf.target;
+  const label = bufferLabelIn(networks, settings, buf.networkId, buf.target);
 
   let title: string | undefined;
   if (label !== buf.target) title = buf.target;

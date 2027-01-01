@@ -55,6 +55,21 @@ export function channelNameIn(networkId: NetworkId, target: string): string | nu
   return plain || null;
 }
 
+// What a buffer's row prints: the user's name for a channel, a person's display
+// name, else the target.
+export function bufferLabelIn(
+  networks: Networks,
+  settings: Settings,
+  networkId: NetworkId,
+  target: string,
+): string {
+  if (networkId == null || target.startsWith(':server:')) return target;
+  const name = isChannelTarget(target)
+    ? channelNameIn(networkId, target)
+    : plainDisplayNameIn(networks, displayNamesEnabled(settings), networkId, target);
+  return name ?? target;
+}
+
 export function useDisplayNames() {
   const networks = useNetworksStore();
   const settings = useSettingsStore();
