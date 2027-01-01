@@ -128,12 +128,13 @@ const utf8 = new TextDecoder('utf-8', { fatal: true });
 // zeros (#1755); the bytes would print as boxes. Read only off a line with no
 // NUL, which zero padding leaves only when the text fills its last block. A
 // zero-padded text that does, and ends in what reads as padding, loses only
-// control characters; a CTCP's closing \x01 is kept.
+// control characters. A CTCP's closing \x01 is kept: one byte of padding after
+// it makes two.
 function pkcsPaddingLength(data: Uint8Array): number {
   const n = data[data.length - 1]!;
   if (n < 1 || n > BLOCK_BYTES) return 0;
   for (let i = data.length - n; i < data.length; i++) if (data[i] !== n) return 0;
-  if (n === 1 && data[0] === 1) return 0;
+  if (n === 1 && data[0] === 1 && data[data.length - 2] !== 1) return 0;
   return n;
 }
 
